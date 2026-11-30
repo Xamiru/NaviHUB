@@ -2,6 +2,11 @@
 // titles are owned (by importer external id), the user's own links, and the
 // cast that portrays a historical person. Every query is bounded by the small
 // set of titles one page links, and seeks idx_media_external / credit indexes.
+//
+// A curated title keyed `wikidata` (games and books, whose library rows come
+// from several importers) matches any title whose media_external_link carries
+// that Wikidata item: the games catalog and Hardcover record it, so one key
+// finds a RAWG-era, Steam or LaunchBox game alike.
 
 import { getSqlite } from '../db/connection'
 import type { MediaType } from '@shared/types'
@@ -41,10 +46,16 @@ export const library: LibraryPort = {
     const stmt = getSqlite().prepare(
       `SELECT ${COLS} FROM media_item WHERE external_source = ? AND external_id = ? AND media_type = ? LIMIT 1`
     )
+    const linked = getSqlite().prepare(
+      `SELECT ${COLS.split(', ').map((c) => `m.${c}`).join(', ')}
+       FROM media_external_link l JOIN media_item m ON m.id = l.media_id
+       WHERE l.source = 'wikidata' AND l.external_id = ? AND m.media_type = ? LIMIT 1`
+    )
     for (const k of keys) {
       const key = externalKey(k)
       if (out.has(key)) continue
-      const row = stmt.get(k.source, k.externalId, k.mediaType) as ItemRow | undefined
+      const row = (stmt.get(k.source, k.externalId, k.mediaType) ??
+        (k.source === 'wikidata' ? linked.get(k.externalId, k.mediaType) : undefined)) as ItemRow | undefined
       if (row) out.set(key, toItem(row))
     }
     return out
@@ -82,4 +93,20 @@ export const library: LibraryPort = {
 export function libraryItem(id: number): LibraryItem | null {
   const row = getSqlite().prepare(`SELECT ${COLS} FROM media_item WHERE id = ?`).get(id) as ItemRow | undefined
   return row ? toItem(row) : null
+}
+
+/**
+ * The keys a library title answers to in curated History media files: its own
+ * importer id and, when the title carries one, its Wikidata item. A manual
+ * unlink stores an empty id, which is no key.
+ */
+export function historyTitleKeys(item: LibraryItem): Array<{ mediaType: MediaType; source: string; externalId: string }> {
+  const keys = item.source && item.externalId ? [{ mediaType: item.mediaType, source: item.source, externalId: item.externalId }] : []
+  const qid = getSqlite()
+    .prepare(`SELECT external_id FROM media_external_link WHERE media_id = ? AND source = 'wikidata' AND external_id <> ''`)
+    .get(item.id) as { external_id: string } | undefined
+  if (qid && !(item.source === 'wikidata' && item.externalId === qid.external_id)) {
+    keys.push({ mediaType: item.mediaType, source: 'wikidata', externalId: qid.external_id })
+  }
+  return keys
 }

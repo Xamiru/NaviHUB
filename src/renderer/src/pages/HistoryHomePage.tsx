@@ -9,13 +9,15 @@ import Section from '../components/Section'
 import FranchiseBackground from '../components/FranchiseBackground'
 import HistoryTimeline from '../components/history/HistoryTimeline'
 import DecadeSpread from '../components/history/DecadeSpread'
+import ReadingProgress from '../components/history/ReadingProgress'
 import { CitationProvider, QuoteBlock } from '../components/history/Citations'
 import { HistoryImg, ImageCredit, NativeName } from '../components/history/HistoryBits'
+import { Field } from '../components/Field'
 import { api } from '../lib/api'
 import { qk } from '../lib/queryKeys'
 import { usePersistedState } from '../lib/navState'
 import { historyImageSrc, historyPath, useHistoryImageRefresh } from '../lib/historyUi'
-import type { HistoryOverview } from '@shared/types'
+import type { HistoryOverview, HistoryTimelineItem } from '@shared/types'
 
 // The History landing page: the world timeline over the decade front pages.
 // Selecting an event fills the lens below the timeline and sets the page's
@@ -57,6 +59,58 @@ function Lens({ selected }: { selected: string }) {
         </div>
       </div>
     </CitationProvider>
+  )
+}
+
+type Lead = 'all' | '2' | '1'
+type Seen = 'all' | 'unread' | 'read'
+
+/** The timeline's event filters: type, how leading, read or not. Periods and states always show. */
+function TimelineFilters({
+  items,
+  type,
+  lead,
+  seen,
+  onType,
+  onLead,
+  onSeen
+}: {
+  items: HistoryTimelineItem[]
+  type: string
+  lead: Lead
+  seen: Seen
+  onType: (v: string) => void
+  onLead: (v: Lead) => void
+  onSeen: (v: Seen) => void
+}) {
+  const types = useMemo(() => [...new Set(items.map((i) => i.typeLabel))].sort((a, b) => a.localeCompare(b)), [items])
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <Field label="Event type" hiddenLabel>
+        <select className="input w-auto py-1 text-xs" value={type} onChange={(e) => onType(e.target.value)}>
+          <option value="all">All event types</option>
+          {types.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Events shown" hiddenLabel>
+        <select className="input w-auto py-1 text-xs" value={lead} onChange={(e) => onLead(e.target.value as Lead)}>
+          <option value="all">Every event</option>
+          <option value="2">Leading and major</option>
+          <option value="1">Leading only</option>
+        </select>
+      </Field>
+      <Field label="Read status" hiddenLabel>
+        <select className="input w-auto py-1 text-xs" value={seen} onChange={(e) => onSeen(e.target.value as Seen)}>
+          <option value="all">Read and unread</option>
+          <option value="unread">Not read yet</option>
+          <option value="read">Read</option>
+        </select>
+      </Field>
+    </div>
   )
 }
 
@@ -102,6 +156,19 @@ export default function HistoryHomePage() {
     enabled: !!selectedValid
   })
   const next = data?.items.find((i) => !i.read)
+  const [type, setType] = usePersistedState('history.timeline.type', 'all')
+  const [lead, setLead] = usePersistedState<Lead>('history.timeline.lead', 'all')
+  const [seen, setSeen] = usePersistedState<Seen>('history.timeline.seen', 'all')
+  const shown = useMemo(
+    () =>
+      (data?.items ?? []).filter(
+        (i) =>
+          (type === 'all' || i.typeLabel === type) &&
+          (lead === 'all' || i.prominence <= Number(lead)) &&
+          (seen === 'all' || (seen === 'read') === i.read)
+      ),
+    [data, type, lead, seen]
+  )
 
   if (isLoading) return <PageStatus>Loading History…</PageStatus>
   if (error || !data) {
@@ -134,9 +201,15 @@ export default function HistoryHomePage() {
           className="mb-5"
         />
         <div className="mb-6 flex flex-wrap gap-x-6 gap-y-2 text-xs text-ink-muted">
-          <span><span className="font-semibold tabular-nums text-ink">{data.counts.events}</span> events</span>
-          <span><span className="font-semibold tabular-nums text-ink">{data.counts.people}</span> people</span>
-          <span><span className="font-semibold tabular-nums text-ink">{data.counts.periods}</span> named periods</span>
+          <Link to="/history/browse?kind=event" className="hover:text-ink">
+            <span className="font-semibold tabular-nums text-ink">{data.counts.events}</span> events
+          </Link>
+          <Link to="/history/browse?kind=person" className="hover:text-ink">
+            <span className="font-semibold tabular-nums text-ink">{data.counts.people}</span> people
+          </Link>
+          <Link to="/history/browse?kind=period" className="hover:text-ink">
+            <span className="font-semibold tabular-nums text-ink">{data.counts.periods}</span> named periods
+          </Link>
           <Link to="/history/sources" className="hover:text-ink">
             <span className="font-semibold tabular-nums text-ink">{data.counts.sources}</span> sources
           </Link>
@@ -154,11 +227,20 @@ export default function HistoryHomePage() {
           />
         ) : (
           <>
-            <Section title="World timeline" className="mb-8">
-              <HistoryTimeline items={data.items} periods={data.periods} range={data.range} selected={selectedValid} onSelect={setSelected} />
+            <Section
+              title="World timeline"
+              className="mb-8"
+              actions={
+                <TimelineFilters items={data.items} type={type} lead={lead} seen={seen} onType={setType} onLead={setLead} onSeen={setSeen} />
+              }
+            >
+              <HistoryTimeline items={shown} periods={data.periods} range={data.range} selected={selectedValid} onSelect={setSelected} />
               {selectedValid && <Lens selected={selectedValid} />}
             </Section>
             {data.decades.length > 0 && <Decades overview={data} />}
+            <Section title="Reading progress" subtitle="Events read, by region and era; each row opens what is left" className="mt-8">
+              <ReadingProgress items={data.items} />
+            </Section>
           </>
         )}
       </div>

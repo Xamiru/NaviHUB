@@ -31,6 +31,8 @@ function seed(): void {
     INSERT INTO theme_song (id, media_id, slug, type, title, audio_url, audio_path, favorite)
       VALUES (1, 1, 'OP1', 'OP', 'Tank!', 'https://x/tank.ogg', 'audio/tank.ogg', 1);
     INSERT INTO theme_artist (theme_song_id, person_id) VALUES (1, 1);
+    INSERT INTO theme_video (media_id, theme_external_id, external_id, url, file_path)
+      VALUES (1, '1', '10', 'https://v.animethemes.moe/Tank.webm', 'audio/theme-videos/Tank [10].webm');
     INSERT INTO media_relation (media_id, relation_type, related_source, related_external_id)
       VALUES (1, 'SEQUEL', 'anilist', '5');
 
@@ -249,6 +251,11 @@ describe('export sanitize', () => {
     expect(theme.audio_path).toBe('audio/tank.ogg')
     // …but the heart is personal and goes.
     expect(theme.favorite).toBe(0)
+    // The video stays streamable; the saved copy never travels.
+    expect(db.prepare('SELECT url, file_path FROM theme_video').get()).toEqual({
+      url: 'https://v.animethemes.moe/Tank.webm',
+      file_path: null
+    })
   })
 
   it('wipes lists, japanese content+progress, music library, manga chapters, images, quiz history, checklist', () => {

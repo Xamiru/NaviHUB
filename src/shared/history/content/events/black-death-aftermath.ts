@@ -5,7 +5,7 @@ export default defineEvent({
   names: [
     { text: 'Aftermath of the Black Death', lang: 'en', role: 'primary' }
   ],
-  researched: '2026-10-16',
+  researched: '2026-11-21',
   type: 'epidemic',
   start: {
     alts: [
@@ -197,5 +197,8 @@ export default defineEvent({
     page: 'https://commons.wikimedia.org/wiki/File:Burying_Plague_Victims_of_Tournai.jpg',
     credit: { creator: 'Gilles Li Muisis (Chronicles)' },
     license: { id: 'public-domain' }
-  }
+  },
+  related: [
+    { ref: 'event:black-death', rel: 'preceded-by' }
+  ]
 })

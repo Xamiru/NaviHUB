@@ -34,6 +34,7 @@ function prompt(q: HistoryQuizQuestion): string {
   if (q.kind === 'historyChronology') return 'Put these events in the order they began, earliest first.'
   if (q.kind === 'historyQuote') return 'Who said or wrote this?'
   if (q.kind === 'historyDate') return `In which year did ${q.title} begin?`
+  if (q.kind === 'historyRuler') return `Who was ${q.office} (${q.state}) in ${yearLabel(q.year)}?`
   return `Which state held ${q.place} in ${yearLabel(q.year)}?`
 }
 
@@ -41,6 +42,7 @@ function resultTitle(q: HistoryQuizQuestion): string {
   if (q.kind === 'historyChronology') return 'Chronology board'
   if (q.kind === 'historyQuote') return q.translation?.text ?? q.text
   if (q.kind === 'historyDate') return q.title
+  if (q.kind === 'historyRuler') return `${q.office}, ${yearLabel(q.year)}`
   return `${q.place}, ${yearLabel(q.year)}`
 }
 
@@ -299,7 +301,7 @@ export default function HistoryQuizGamePage() {
                 disabled={selected != null}
                 onClick={() => submitChoice(c.key)}
               >
-                {question.kind === 'historyQuote' && <CoverImage path={c.image} alt="" thumbWidth={160} className="h-10 w-10 shrink-0 rounded-md object-cover" />}
+                {(question.kind === 'historyQuote' || question.kind === 'historyRuler') && <CoverImage path={c.image} alt="" thumbWidth={160} className="h-10 w-10 shrink-0 rounded-md object-cover" />}
                 <span>{c.label}</span>
               </button>
             )

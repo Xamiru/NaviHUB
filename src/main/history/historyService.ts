@@ -13,6 +13,7 @@ import { validateEntity } from '@shared/history/validate'
 import { ANCIENT_TO, territoryOf } from '@shared/history/mapGeometry'
 import type {
   HistoryArticleView,
+  HistoryBrowseRow,
   HistoryDecade,
   HistoryImage,
   HistoryYear,
@@ -44,7 +45,7 @@ import { buildIndex, refInfo, type HistoryIndex } from './historyIndex'
 import { ensureImages } from './historyImages'
 import * as views from './historyViews'
 import * as quiz from './historyQuizPool'
-import { library, libraryItem } from './library'
+import { historyTitleKeys, library, libraryItem } from './library'
 
 /** The signed year of a stored date (`-0479` is 480 BCE). */
 const yearOf = (d: string): number => parseInt(d, 10)
@@ -191,6 +192,13 @@ export function themes(): HistoryThemeRow[] {
   return rows
 }
 
+/** Every page and interpretation, for the Browse index. */
+export function browse(): HistoryBrowseRow[] {
+  const rows = views.browseRows(index(), { marks: repo.marks(), cached: cachedUrl })
+  ensureImages(missingImages(rows.map((r) => r.info)), 'Caching History images')
+  return rows
+}
+
 export function mapPolities(): HistoryMapPolity[] {
   return views.mapPolities(index())
 }
@@ -203,8 +211,7 @@ export function backlinks(mediaId: number): HistoryMediaBacklink[] {
   const item = libraryItem(mediaId)
   if (!item) return []
   // A title without an importer id can still carry the user's own links.
-  const title = { mediaType: item.mediaType, source: item.source ?? '', externalId: item.externalId ?? '' }
-  return views.backlinks(index(), title, repo.personalLinksForMedia(mediaId), cachedUrl)
+  return views.backlinks(index(), historyTitleKeys(item), repo.personalLinksForMedia(mediaId), cachedUrl)
 }
 
 // ---- personal layer ----

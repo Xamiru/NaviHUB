@@ -12,7 +12,9 @@ session did not create, so later corrections are made in the .ts file itself.
 import datetime, json, os, re
 import fetch
 
-TODAY = datetime.date.today().isoformat()
+# HISTORY_SESSION_DATE builds a spec researched on an earlier day with that day's
+# dates (provenance.at, researched), since its pages were fetched then.
+TODAY = os.environ.get('HISTORY_SESSION_DATE') or datetime.date.today().isoformat()
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..'))
 CONTENT = os.path.join(REPO, 'src/shared/history/content')
 

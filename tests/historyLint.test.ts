@@ -72,6 +72,25 @@ describe('History lint: section openers', () => {
   })
 })
 
+describe('History lint: dangling overview openers', () => {
+  const opener = (text: string) =>
+    lint((all) => {
+      const e = find<HistoryEvent>(all, 'event', 'sample-revolution')
+      e.sections[0].quotes[0] = { ...e.sections[0].quotes[0], text }
+    }).filter((k) => k.startsWith('opener-dangling'))
+
+  it('flags an opener on a pronoun or connective', () => {
+    expect(opener('It was a turning point for the dynasty.')).toHaveLength(1)
+    expect(opener('It was then that he converted to Islam.')).toHaveLength(1)
+    expect(opener('However, the revolution began in Tehran.')).toHaveLength(1)
+  })
+
+  it('accepts a cleft that names its subject', () => {
+    expect(opener('It was during the struggle against Bāydū that Ḡāzān converted to Islam.')).toEqual([])
+    expect(opener('It was not until 1906 that Iran gained a constitution.')).toEqual([])
+  })
+})
+
 describe('History lint: quotes cut badly', () => {
   it('flags a quote that starts inside a sentence, in an interpretation too', () => {
     const keys = lint((all) => {

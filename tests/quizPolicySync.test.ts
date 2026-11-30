@@ -42,6 +42,7 @@ describe('central quiz kinds and score policies stay synchronized', () => {
     ['historyQuote', 'accuracy'],
     ['historyDate', 'accuracy'],
     ['historyMapState', 'accuracy'],
+    ['historyRuler', 'accuracy'],
     ['songRelay', 'party'],
     ['tournament', 'tournament']
   ]

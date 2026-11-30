@@ -8,6 +8,7 @@ import { usePersistedState } from '../lib/navState'
 import { qk } from '../lib/queryKeys'
 import { KIND_LABEL } from '../lib/listLinks'
 import CoverImage from '../components/CoverImage'
+import FannedCovers from '../components/lists/FannedCovers'
 import type { ListKind, ListSummary, TierListSummary } from '@shared/types'
 
 type Tab = 'lists' | 'tiers'
@@ -131,34 +132,6 @@ export default function ListsIndexPage() {
           )}
         </div>
       )}
-    </div>
-  )
-}
-
-// Up to five covers fanned left to right, the first on top — a list's face is
-// its opening entries. An empty list shows one dashed slot.
-function FannedCovers({ images }: { images: (string | null)[] }) {
-  const shown = images.slice(0, 5)
-  if (shown.length === 0) {
-    return (
-      <div className="flex h-[170px] w-[114px] items-center justify-center rounded-lg border border-dashed border-base-600 text-xs text-gray-500">
-        Empty
-      </div>
-    )
-  }
-  return (
-    <div className="relative h-[170px]">
-      {shown.map((path, i) => (
-        <div key={i} className="absolute top-0" style={{ left: i * 46, zIndex: shown.length - i }}>
-          <CoverImage
-            path={path}
-            alt=""
-            thumbWidth={240}
-            rounded="rounded-lg"
-            className="h-[170px] w-[114px] shadow-xl ring-1 ring-black/40"
-          />
-        </div>
-      ))}
     </div>
   )
 }

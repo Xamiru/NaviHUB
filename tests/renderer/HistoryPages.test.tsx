@@ -29,9 +29,11 @@ const apiMock = vi.hoisted(() => ({
     requests: vi.fn(async () => []),
     addRequest: vi.fn(),
     setRequestDone: vi.fn(async () => true),
-    removeRequest: vi.fn()
+    removeRequest: vi.fn(),
+    browse: vi.fn(async () => [])
   },
   search: { global: vi.fn() },
+  quotes: { save: vi.fn(async () => 1) },
   app: { openExternal: vi.fn() }
 }))
 
@@ -102,6 +104,20 @@ describe('History citations', () => {
     expect(within(region).getByText('Locator: p. 155')).toBeTruthy()
     expect(within(region).getByText(/Copied from your local copy on 2026-10-12/)).toBeTruthy()
     await expectNoAxeViolations(container)
+
+    // The quote goes to the quote book verbatim, attributed to its source and locator.
+    await user.click(within(region).getByRole('button', { name: 'Save to Quotes' }))
+    await waitFor(() =>
+      expect(apiMock.quotes.save).toHaveBeenCalledWith({
+        text: 'متن نمونه',
+        translation: null,
+        speakerName: 'A. Historian',
+        sourceTitle: 'A Fixture History, 2008',
+        locator: 'p. 155',
+        origin: 'manual'
+      })
+    )
+    expect(within(region).getByRole('button', { name: 'Saved to Quotes' }).hasAttribute('disabled')).toBe(true)
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('region', { name: 'Citation 1' })).toBeNull()
   })
@@ -147,6 +163,8 @@ function articleView(): HistoryArticleView {
     themes: [],
     furtherReading: [],
     territory: [],
+    family: [],
+    rulingFamily: [],
     entity: {
       v: 1,
       kind: 'event',
@@ -235,6 +253,56 @@ describe('History article page', () => {
   })
 })
 
+describe('History reading progress', () => {
+  it('counts read events by region and era and links each row to what is left', async () => {
+    const { default: ReadingProgress } = await import('@/components/history/ReadingProgress')
+    const { container } = withQuery(<ReadingProgress items={items} />)
+    const iran = screen.getByRole('link', { name: /Iran.*1 of 1 read/ })
+    expect(iran.getAttribute('href')).toBe('/history/browse?kind=event&region=iran&status=unread')
+    expect(screen.getByRole('link', { name: /East Asia.*0 of 1 read/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /1900s.*1 of 2 read/ }).getAttribute('href')).toBe('/history/browse?kind=event&era=c1900&status=unread')
+    await expectNoAxeViolations(container)
+  })
+})
+
+describe('History family', () => {
+  const ref = (r: string, title: string) => ({
+    ref: r, kind: 'person' as const, title, native: null, years: null, sub: null, image: null, region: null, personal: false, missing: false
+  })
+  it('lists a person\'s cited relatives by tie and a state\'s ruling family as a tree', async () => {
+    const { FamilyList, RulingFamilyTree } = await import('@/components/history/FamilyTree')
+    const cites = [{ source: 'book-a', loc: { page: '9' } }]
+    const view: HistoryArticleView = {
+      ...articleView(),
+      refs: { 'person:father': ref('person:father', 'The Father'), 'person:son': ref('person:son', 'The Son'), 'person:prince': ref('person:prince', 'A Prince') },
+      family: [
+        { person: 'person:son', rel: 'child', cites },
+        { person: 'person:father', rel: 'parent', cites }
+      ],
+      rulingFamily: [
+        {
+          person: 'person:father',
+          ruler: true,
+          children: [{ person: 'person:prince', ruler: false, children: [{ person: 'person:son', ruler: true, children: [] }] }]
+        }
+      ]
+    }
+    const { container } = withQuery(
+      <CitationProvider order={['book-a']} sources={{ 'book-a': source }}>
+        <FamilyList view={view} />
+        <RulingFamilyTree view={view} />
+      </CitationProvider>
+    )
+    const groups = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(groups).toEqual(['Parents', 'Children'])
+    expect(screen.getAllByRole('button', { name: /Citation 1: A Fixture History, p\. 9/ })).toHaveLength(2)
+    const tree = screen.getByRole('list', { name: /Ruling family/ })
+    expect(within(tree).getByText('(held no office here)')).toBeTruthy()
+    expect(within(tree).getByRole('link', { name: 'The Son' }).getAttribute('href')).toBe('/history/person/son')
+    await expectNoAxeViolations(container)
+  })
+})
+
 describe('History editor', () => {
   it('refuses to save until the validator is satisfied and lists what is missing', async () => {
     const { default: HistoryEditPage } = await import('@/pages/HistoryEditPage')
@@ -286,6 +354,44 @@ describe('History requests', () => {
 
     await user.click(screen.getAllByRole('button', { name: 'Mark done' })[0])
     expect(apiMock.history.setRequestDone).toHaveBeenCalledWith(1, true)
+    await expectNoAxeViolations(container)
+  })
+})
+
+describe('History browse', () => {
+  const info = (ref: string, title: string, kind: string, sub: string | null = null) => ({
+    ref, kind, title, native: null, years: null, sub, image: null, region: null, personal: false, missing: false
+  })
+  it('opens on the kind in the URL, filters by status and lists debates by their subject', async () => {
+    const { default: HistoryBrowsePage } = await import('@/pages/HistoryBrowsePage')
+    apiMock.history.browse.mockResolvedValue([
+      { info: info('person:mosaddegh', 'Mohammad Mosaddegh', 'person', 'Prime minister'), s: 1882, regions: ['iran'], types: ['statesman'], prominence: null, read: true, favorite: false, about: [] },
+      { info: info('person:curzon', 'Lord Curzon', 'person'), s: 1859, regions: ['europe'], types: ['statesman'], prominence: null, read: false, favorite: false, about: [] },
+      { info: info('event:coup', '1953 Iranian coup', 'event'), s: 1953, regions: ['iran'], types: ['coup'], prominence: 1, read: false, favorite: false, about: [] },
+      {
+        info: info('interpretation:coup-causes', 'Causes', 'interpretation'),
+        s: 1953,
+        regions: ['iran'],
+        types: ['causes'],
+        prominence: null,
+        read: false,
+        favorite: false,
+        about: [info('event:coup', '1953 Iranian coup', 'event')]
+      }
+    ] as never)
+    const user = userEvent.setup()
+    const { container } = withQuery(<HistoryBrowsePage />, '/history/browse?kind=person')
+    expect(await screen.findByText('Mohammad Mosaddegh')).toBeTruthy()
+    expect(screen.getByText('Lord Curzon')).toBeTruthy()
+    expect(screen.queryByText('1953 Iranian coup')).toBeNull()
+    expect(screen.getByRole('button', { name: /People 2/ }).getAttribute('aria-pressed')).toBe('true')
+
+    await user.selectOptions(screen.getByLabelText('Status'), 'unread')
+    expect(screen.queryByText('Mohammad Mosaddegh')).toBeNull()
+    expect(screen.getByText('Lord Curzon')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: /Debates 1/ }))
+    expect(screen.getByRole('link', { name: '1953 Iranian coup' }).getAttribute('href')).toBe('/history/event/coup')
     await expectNoAxeViolations(container)
   })
 })

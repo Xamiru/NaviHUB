@@ -9,6 +9,7 @@ import { useAllCompletedStatuses, useDebouncedValue, useStatuses } from '../lib/
 import { usePlayerControls } from '../lib/player'
 import { ANIME, MEDIA_CONFIGS } from '../lib/mediaConfig'
 import CoverImage from '../components/CoverImage'
+import QuizThemeVideo from '../components/quiz/QuizThemeVideo'
 import StatTile from '../components/StatTile'
 import TournamentTree from '../components/TournamentTree'
 import StudySessionFrame from '../components/StudySessionFrame'
@@ -1099,13 +1100,29 @@ function ContenderCard({
         className="group flex min-w-0 flex-1 flex-col items-center rounded-lg disabled:cursor-not-allowed disabled:opacity-60"
         aria-label={`Pick ${entry.name}`}
       >
-        <CoverImage
-          path={entry.imagePath}
-          alt={entry.name}
-          thumbWidth={384}
-          className={`w-full max-w-[16rem] ${square ? 'aspect-square' : 'aspect-[2/3]'}`}
-          fallback={square ? 'music' : 'initial'}
-        />
+        {(() => {
+          const cover = (
+            <CoverImage
+              path={entry.imagePath}
+              alt={entry.name}
+              thumbWidth={384}
+              className={`w-full max-w-[16rem] ${square ? 'aspect-square' : 'aspect-[2/3]'}`}
+              fallback={square ? 'music' : 'initial'}
+            />
+          )
+          // A saved theme video takes the cover's place while this side plays.
+          return entry.videoPath && loaded ? (
+            <QuizThemeVideo
+              path={entry.videoPath}
+              trackId={`tourney-${entry.key}`}
+              label={`Video of ${entry.name}`}
+              className="w-full max-w-[28rem]"
+              fallback={cover}
+            />
+          ) : (
+            cover
+          )
+        })()}
         <p className="mt-4 line-clamp-2 break-words text-xl font-semibold group-hover:text-accent">{entry.name}</p>
         {entry.subtitle && (
           <p className="mt-1 line-clamp-2 break-words text-sm text-gray-400">{entry.subtitle}</p>

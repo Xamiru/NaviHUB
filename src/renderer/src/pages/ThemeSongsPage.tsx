@@ -1,5 +1,5 @@
 import PageHeader from '../components/PageHeader'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
@@ -12,7 +12,8 @@ import { ANIME } from '../lib/mediaConfig'
 import CoverImage from '../components/CoverImage'
 import Section from '../components/Section'
 import FavoriteButton from '../components/FavoriteButton'
-import { HeartIcon, PlayIcon, PauseIcon } from '../components/PlayerIcons'
+import { HeartIcon, PlayIcon, PauseIcon, VideoIcon } from '../components/PlayerIcons'
+import ThemeVideoDialog from '../components/ThemeVideoDialog'
 import MediaFilterPanel, {
   EMPTY_FILTERS,
   activeCount,
@@ -98,6 +99,8 @@ export default function ThemeSongsPage(): JSX.Element {
     queryFn: () => api.themes.list(filter)
   })
   const { visible, sentinelRef, hasMore } = useIncrementalList(songs)
+  const [videoId, setVideoId] = useState<number | null>(null)
+  const closeVideo = useCallback(() => setVideoId(null), [])
 
   // Every play button queues the WHOLE filtered set, so next/prev walk the
   // current selection rather than one anime's songs.
@@ -341,7 +344,13 @@ export default function ThemeSongsPage(): JSX.Element {
           >
             <div className="card overflow-hidden p-0">
               {visible.map((s, i) => (
-                <SongRow key={s.themeId} song={s} index={i} onPlay={() => playAt(i)} />
+                <SongRow
+                  key={s.themeId}
+                  song={s}
+                  index={i}
+                  onPlay={() => playAt(i)}
+                  onVideo={() => setVideoId(s.themeId)}
+                />
               ))}
             </div>
           </Section>
@@ -353,11 +362,34 @@ export default function ThemeSongsPage(): JSX.Element {
           )}
         </>
       )}
+      {videoId != null && (
+        <ThemeVideoDialog
+          targets={songs.map((s) => ({
+            themeId: s.themeId,
+            slug: s.slug,
+            title: s.title,
+            anime: s.animeTitle
+          }))}
+          themeId={videoId}
+          onSelect={setVideoId}
+          onClose={closeVideo}
+        />
+      )}
     </div>
   )
 }
 
-function SongRow({ song, index, onPlay }: { song: ThemeSongEntry; index: number; onPlay: () => void }): JSX.Element {
+function SongRow({
+  song,
+  index,
+  onPlay,
+  onVideo
+}: {
+  song: ThemeSongEntry
+  index: number
+  onPlay: () => void
+  onVideo: () => void
+}): JSX.Element {
   const qc = useQueryClient()
   const player = usePlayerControls()
   const id = `theme-${song.themeId}`
@@ -378,7 +410,7 @@ function SongRow({ song, index, onPlay }: { song: ThemeSongEntry; index: number;
   }
 
   return (
-    <div className={`group grid min-w-0 grid-cols-[40px_48px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 ${
+    <div className={`group grid min-w-0 grid-cols-[40px_48px_minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-3 ${
       index ? 'border-t border-base-700' : ''
     } ${isCurrent ? 'bg-accent/10 shadow-[inset_2px_0_0_0_rgb(var(--accent))]' : 'hover:bg-base-700/35'}`}>
       <button
@@ -424,6 +456,14 @@ function SongRow({ song, index, onPlay }: { song: ThemeSongEntry; index: number;
           </Link>
         </p>
       </div>
+      <button
+        className="btn-ghost shrink-0 px-2 py-1 text-xs"
+        onClick={onVideo}
+        title="Watch the video"
+        aria-label={`Watch the video of ${song.title ?? 'theme song'}`}
+      >
+        <VideoIcon />
+      </button>
       <FavoriteButton
         active={favorite}
         variant="compact"

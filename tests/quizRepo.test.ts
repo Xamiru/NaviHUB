@@ -40,6 +40,54 @@ function addTheme(
   )
 }
 
+describe('quizRepo.songPool saved videos', () => {
+  const video = (mediaId: number, theme: string, id: string, over: Record<string, unknown> = {}): void => {
+    const row = {
+      file_path: null,
+      audio_url: null,
+      spoiler: 0,
+      sort_order: 0,
+      ...over
+    }
+    db.prepare(
+      `INSERT INTO theme_video (media_id, theme_external_id, external_id, url, file_path, audio_url, spoiler, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(mediaId, theme, id, `https://v.animethemes.moe/${id}.webm`, row.file_path, row.audio_url, row.spoiler, row.sort_order)
+  }
+  const themed = (mediaId: number, externalId: string, audioUrl: string): number => {
+    const id = addTheme(mediaId, { audioUrl })
+    db.prepare(`UPDATE theme_song SET external_source='animethemes', external_id=? WHERE id=?`).run(externalId, id)
+    return id
+  }
+
+  it('shows only saved copies, preferring the one cut from the audio the quiz plays', () => {
+    const a = addAnime('A')
+    const op = themed(a, '1', 'https://a.animethemes.moe/A-OP1.ogg')
+    const ed = themed(a, '2', 'https://a.animethemes.moe/A-ED1.ogg')
+    const other = themed(addAnime('B'), '3', 'https://a.animethemes.moe/B-OP1.ogg')
+    video(a, '1', '10', { file_path: 'audio/theme-videos/credits.webm', sort_order: 0 })
+    video(a, '1', '11', {
+      file_path: 'audio/theme-videos/match.webm',
+      audio_url: 'https://a.animethemes.moe/A-OP1.ogg',
+      sort_order: 1
+    })
+    video(a, '1', '12', { audio_url: 'https://a.animethemes.moe/A-OP1.ogg' }) // not saved
+    video(a, '2', '20') // not saved
+    const byTheme = new Map(quizRepo.songPool().map((s) => [s.themeId, s.videoPath]))
+    expect(byTheme.get(op)).toBe('audio/theme-videos/match.webm')
+    expect(byTheme.get(ed)).toBeNull()
+    expect(byTheme.get(other)).toBeNull()
+  })
+
+  it('passes over a spoiler version when another is saved', () => {
+    const a = addAnime('A')
+    const op = themed(a, '1', 'https://a.animethemes.moe/A-OP1.ogg')
+    video(a, '1', '10', { file_path: 'audio/theme-videos/spoiler.webm', spoiler: 1, sort_order: 0 })
+    video(a, '1', '11', { file_path: 'audio/theme-videos/plain.webm', sort_order: 1 })
+    expect(quizRepo.songPool().find((s) => s.themeId === op)?.videoPath).toBe('audio/theme-videos/plain.webm')
+  })
+})
+
 describe('quizRepo.songPool', () => {
   it('only returns themes with playable audio, from anime', () => {
     const a = addAnime('A')

@@ -5,6 +5,7 @@ import { bytes } from '../../lib/kindle'
 import { qk } from '../../lib/queryKeys'
 import { toast } from '../../lib/toast'
 import { Field } from '../Field'
+import KindlePanel from './KindlePanel'
 import KindleSendDialog from './KindleSendDialog'
 import type { KindleBookRequest, KindleMadeBook } from '@shared/types'
 
@@ -38,15 +39,13 @@ export default function KindleMakeBooks() {
   }
 
   return (
-    <section className="mb-6" aria-label="Make a book for the Kindle">
-      <h2 className="label mb-1">Make a book for the Kindle</h2>
+    <KindlePanel title="Make a book for the Kindle">
       <p className="mb-3 text-xs text-gray-400">
-        Builds an EPUB from your library on this computer. Send to Kindle copies it into the NaviHUB folder on
-        a connected Kindle.
+        Builds an EPUB on this computer. Send to Kindle copies it into the NaviHUB folder on a connected Kindle.
       </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="card p-4">
-          <h3 className="font-semibold">My Quotes</h3>
+      <div className="card divide-y divide-line-subtle">
+        <div className="p-4">
+          <h3 className="font-medium">My Quotes</h3>
           <p className="mb-3 text-xs text-gray-400">Your quote book, with readings, translations and notes.</p>
           <Field label="Chapters" className="mb-2">
             <select
@@ -58,45 +57,47 @@ export default function KindleMakeBooks() {
               <option value="theme">One per theme</option>
             </select>
           </Field>
-          <label className="mb-3 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
-            Favorites only
-          </label>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={busy}
-            onClick={() => void make({ kind: 'quotes', grouping, favoritesOnly })}
-          >
-            Make quote book
-          </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} />
+              Favorites only
+            </label>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              disabled={busy}
+              onClick={() => void make({ kind: 'quotes', grouping, favoritesOnly })}
+            >
+              Make quote book
+            </button>
+          </div>
         </div>
-        <div className="card p-4">
-          <h3 className="font-semibold">Japanese graded readings</h3>
+        <div className="p-4">
+          <h3 className="font-medium">Japanese graded readings</h3>
           <p className="mb-3 text-xs text-gray-400">
-            The built-in passages of one level, with furigana, words, questions, and answers at the end of each
-            chapter.
+            One level&apos;s passages with furigana, words, and questions with answers.
           </p>
-          <Field label="Level" className="mb-3">
-            <select className="input" value={level} onChange={(e) => setLevel(e.target.value as Level)}>
-              {LEVELS.map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={busy}
-            onClick={() => void make({ kind: 'jpReadings', level })}
-          >
-            Make reading book
-          </button>
+          <div className="flex items-end justify-between gap-2">
+            <Field label="Level" className="w-24">
+              <select className="input" value={level} onChange={(e) => setLevel(e.target.value as Level)}>
+                {LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              disabled={busy}
+              onClick={() => void make({ kind: 'jpReadings', level })}
+            >
+              Make reading book
+            </button>
+          </div>
         </div>
       </div>
-
       {isError ? (
         <p className="mt-3 text-sm text-signal-anomaly">
           Could not list the books.{' '}
@@ -105,23 +106,27 @@ export default function KindleMakeBooks() {
           </button>
         </p>
       ) : made.length > 0 ? (
-        <ul className="mt-3 divide-y divide-line-subtle" aria-label="Books made">
+        <ul className="mt-3 space-y-2" aria-label="Books made">
           {made.map((b) => (
-            <li key={b.fileName} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-              <span className="min-w-0 flex-1 break-all">{b.fileName}</span>
-              <span className="text-xs text-gray-400">
-                {bytes(b.bytes)} · {new Date(b.madeAt).toLocaleString()}
+            <li key={b.fileName} className="rounded border border-line-subtle px-3 py-2 text-sm">
+              <span className="block truncate" title={b.fileName}>
+                {b.fileName}
               </span>
-              <button
-                type="button"
-                className="btn-ghost text-xs"
-                onClick={() => void api.kindle.revealMadeBook(b.fileName)}
-              >
-                Show in folder
-              </button>
-              <button type="button" className="btn-ghost text-xs" onClick={() => setSending(b)}>
-                Send to Kindle…
-              </button>
+              <span className="block text-xs text-gray-400">
+                {bytes(b.bytes)} · {new Date(b.madeAt).toLocaleDateString()}
+              </span>
+              <span className="mt-1 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn-ghost text-xs"
+                  onClick={() => void api.kindle.revealMadeBook(b.fileName)}
+                >
+                  Show in folder
+                </button>
+                <button type="button" className="btn-ghost text-xs" onClick={() => setSending(b)}>
+                  Send to Kindle…
+                </button>
+              </span>
             </li>
           ))}
         </ul>
@@ -136,6 +141,6 @@ export default function KindleMakeBooks() {
           }}
         />
       )}
-    </section>
+    </KindlePanel>
   )
 }

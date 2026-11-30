@@ -41,6 +41,7 @@ export interface KindleLink {
   md5: string
   mediaId: number
   mediaTitle: string
+  mediaCover: string | null
   origin: KindleBookOrigin
   devicePath: string | null
 }
@@ -54,8 +55,8 @@ export function bookCandidates(): Array<{ id: number; title: string }> {
 export function links(): Map<string, KindleLink> {
   const rows = getSqlite()
     .prepare(
-      `SELECT k.partial_md5 AS md5, k.media_id AS mediaId, m.title AS mediaTitle, k.origin,
-              k.device_path AS devicePath
+      `SELECT k.partial_md5 AS md5, k.media_id AS mediaId, m.title AS mediaTitle,
+              m.cover_path AS mediaCover, k.origin, k.device_path AS devicePath
        FROM kindle_book k JOIN media_item m ON m.id = k.media_id AND m.media_type = 'book'
        WHERE k.removed_at IS NULL`
     )
@@ -112,6 +113,7 @@ export interface KindleSeriesLink {
   seriesKey: string
   mediaId: number
   mediaTitle: string
+  mediaCover: string | null
 }
 
 // Library manga to suggest for a series folder: by title, and by the local
@@ -132,7 +134,8 @@ export function mangaCandidates(): Array<{ id: number; title: string; match?: st
 export function seriesLinks(): Map<string, KindleSeriesLink> {
   const rows = getSqlite()
     .prepare(
-      `SELECT s.series_key AS seriesKey, s.media_id AS mediaId, m.title AS mediaTitle
+      `SELECT s.series_key AS seriesKey, s.media_id AS mediaId, m.title AS mediaTitle,
+              m.cover_path AS mediaCover
        FROM kindle_series s JOIN media_item m ON m.id = s.media_id AND m.media_type = 'manga'`
     )
     .all() as KindleSeriesLink[]

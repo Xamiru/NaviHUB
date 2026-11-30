@@ -34,6 +34,7 @@ const connected: KindleStatus = {
       readSeconds: 5400,
       mediaId: 7,
       mediaTitle: 'Dune',
+      mediaCover: null,
       link: 'linked',
       suggestions: []
     },
@@ -49,6 +50,7 @@ const connected: KindleStatus = {
       readSeconds: 0,
       mediaId: null,
       mediaTitle: null,
+      mediaCover: null,
       link: null,
       suggestions: [{ mediaId: 9, title: 'Neuromancer', score: 1 }]
     }
@@ -65,6 +67,7 @@ const connected: KindleStatus = {
       readSeconds: 3600,
       mediaId: 20,
       mediaTitle: 'Berserk',
+      mediaCover: null,
       suggestions: []
     },
     {
@@ -78,6 +81,7 @@ const connected: KindleStatus = {
       readSeconds: 0,
       mediaId: null,
       mediaTitle: null,
+      mediaCover: null,
       suggestions: [{ mediaId: 21, title: 'Record of Ragnarok', score: 1 }]
     }
   ],
@@ -341,10 +345,14 @@ it('makes a book on this computer and explains itself, with no Kindle connected'
   await user.click(within(section).getByRole('button', { name: 'Make quote book' }))
   expect(makeBook).toHaveBeenLastCalledWith({ kind: 'quotes', grouping: 'source', favoritesOnly: true })
 
-  const guide = screen.getByRole('region', { name: 'How the Kindle page works' })
-  await user.click(within(guide).getByText('Manga'))
-  expect(within(guide).getByText(/counted in order and offered unticked/)).toBeVisible()
   await expectNoAxeViolations(container)
+
+  await user.click(screen.getByRole('button', { name: 'How it works' }))
+  const dialog = await screen.findByRole('dialog', { name: 'How the Kindle page works' })
+  await user.click(within(dialog).getByText('Manga'))
+  expect(within(dialog).getByText(/counted in order and offered unticked/)).toBeVisible()
+  await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
 it('reads nothing until Check Kindle, then lists linked and unlinked books', async () => {
@@ -357,22 +365,26 @@ it('reads nothing until Check Kindle, then lists linked and unlinked books', asy
   await user.click(screen.getByRole('button', { name: 'Check Kindle' }))
   expect(check).toHaveBeenCalledTimes(1)
   expect(await screen.findByRole('heading', { name: 'Amazon Kindle Paperwhite' })).toBeInTheDocument()
-  expect(screen.getByText('10.0 GB of 16.0 GB')).toBeInTheDocument()
+  expect(screen.getByText('10.0 GB free of 16.0 GB')).toBeInTheDocument()
+  // One filled button once a Kindle is found: Import.
+  expect(screen.getByRole('button', { name: 'Import from Kindle…' })).toHaveClass('btn-primary')
+  expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument()
 
   const linkedSection = screen.getByRole('region', { name: 'Linked to your library' })
   expect(within(linkedSection).getByRole('link', { name: 'Dune' })).toHaveAttribute('href', '/books/7')
   expect(within(linkedSection).getByText(/Reading · 42% · 3 highlights · read 1 h 30 min/)).toBeInTheDocument()
-
-  const manga = screen.getByRole('region', { name: 'Manga series' })
-  expect(within(manga).getByText('Manga series (1 of 2 linked)')).toBeInTheDocument()
-  expect(within(manga).getByRole('link', { name: 'Berserk' })).toHaveAttribute('href', '/manga/20')
-  expect(within(manga).getByText(/40 files · read up to chapter 12 · read volumes 1-3, 5/)).toBeInTheDocument()
+  await user.click(within(linkedSection).getByRole('tab', { name: /Manga/ }))
+  expect(within(linkedSection).getByRole('link', { name: 'Berserk' })).toHaveAttribute('href', '/manga/20')
+  expect(
+    within(linkedSection).getByText(/40 files · read up to chapter 12 · read volumes 1-3, 5/)
+  ).toBeInTheDocument()
   await expectNoAxeViolations(container)
 
-  await user.click(within(manga).getByRole('button', { name: 'Link to Record of Ragnarok' }))
+  const needs = screen.getByRole('region', { name: 'Needs linking' })
+  expect(within(needs).getByText('2 to link')).toBeInTheDocument()
+  await user.click(within(needs).getByRole('button', { name: 'Link to Record of Ragnarok' }))
   expect(linkSeries).toHaveBeenCalledWith('Shuumatsu no Valkyrie', 21)
-  const unlinkedSection = screen.getByRole('region', { name: 'Not linked' })
-  await user.click(within(unlinkedSection).getByRole('button', { name: 'Link to Neuromancer' }))
+  await user.click(within(needs).getByRole('button', { name: 'Link to Neuromancer' }))
   expect(link).toHaveBeenCalledWith('b'.repeat(32), 9)
 })
 

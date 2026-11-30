@@ -283,6 +283,12 @@ CREATE TABLE IF NOT EXISTS tag (
 CREATE TABLE IF NOT EXISTS media_tag (
   media_id  INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
   tag_id    INTEGER NOT NULL REFERENCES tag(id) ON DELETE CASCADE,
+  -- How strongly the source applies the tag to this title, 0..1 (VNDB vote
+  -- rating / 3, AniList rank / 100). NULL for hand-made and unweighted links.
+  weight    REAL,
+  -- The source's tag group for this link: 'content', 'technical' or 'sexual'
+  -- (VNDB's tag categories). NULL when the source has none.
+  tag_group TEXT,
   UNIQUE(media_id, tag_id)
 );
 -- media_id lookups (and the media_id+tag_id EXISTS filter) are served by the
@@ -326,6 +332,39 @@ CREATE TABLE IF NOT EXISTS theme_artist (
   UNIQUE(theme_song_id, person_id)
 );
 CREATE INDEX IF NOT EXISTS idx_theme_artist_song ON theme_artist(theme_song_id);
+
+-- theme_video — the opening/ending videos AnimeThemes hosts for a theme, one row
+-- per file. Keyed by theme_song.external_id on the same media item, not an FK,
+-- because a theme refresh deletes and re-inserts every theme_song row. file_path
+-- is the copy saved for offline use ("audio/theme-videos/..."); audio_url is the
+-- song's audio cut from this video, so a quiz can pick the saved copy whose
+-- pictures match the music it plays. A row that has
+-- one outlives its disappearance upstream. One video can sit in several entries
+-- of a theme: the row holds the first non-spoiler one, with every entry's
+-- episodes.
+CREATE TABLE IF NOT EXISTS theme_video (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  media_id          INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+  theme_external_id TEXT NOT NULL,
+  external_id       TEXT NOT NULL,
+  url               TEXT NOT NULL,
+  version           INTEGER,
+  episodes          TEXT,
+  spoiler           INTEGER NOT NULL DEFAULT 0,
+  nsfw              INTEGER NOT NULL DEFAULT 0,
+  resolution        INTEGER,
+  creditless        INTEGER NOT NULL DEFAULT 0,
+  subbed            INTEGER NOT NULL DEFAULT 0,
+  lyrics            INTEGER NOT NULL DEFAULT 0,
+  uncensored        INTEGER NOT NULL DEFAULT 0,
+  overlap           TEXT,
+  source            TEXT,
+  size              INTEGER,
+  audio_url         TEXT,
+  sort_order        INTEGER,
+  file_path         TEXT,
+  UNIQUE(media_id, theme_external_id, external_id)
+);
 
 -- media_relation — links between titles: anime seasons (prequel/sequel/side story)
 -- and the manga/novel a title was adapted from, captured from AniList at import.

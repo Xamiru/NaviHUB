@@ -1,4 +1,5 @@
 import { getSqlite } from '../db/connection'
+import { mapMediaSummary } from './mappers'
 import type {
   List,
   ListDetail,
@@ -174,31 +175,67 @@ export function get(id: number): ListDetail | null {
   if (!row) return null
   const base = mapList(row)
   const k = KIND[base.kind]
+  const isMedia = base.kind === 'media'
+  // Media lists carry the whole title row (e.*) so the page can show year,
+  // status and scores; the li_ aliases keep list_item's columns from
+  // colliding with media_item's.
   const rows = (
     db
       .prepare(
-        `SELECT li.id AS item_id, li.sort_order, li.note, li.entity_id,
-                e.${k.nameCol} AS name, ${k.imageCol} AS image, e.${k.subCol} AS sub
+        `SELECT li.id AS li_item_id, li.sort_order AS li_sort_order, li.note AS li_note,
+                li.entity_id AS li_entity_id,
+                e.${k.nameCol} AS li_name, ${k.imageCol} AS li_image, e.${k.subCol} AS li_sub
+                ${isMedia ? ', e.*' : ''}
          FROM list_item li JOIN ${k.table} e ON e.id = li.entity_id
          WHERE li.list_id = ?
          ORDER BY li.sort_order ASC, li.id ASC`
       )
       .all(id) as Record<string, unknown>[]
   ).map((r): ListEntry => {
-    const isMedia = base.kind === 'media'
-    const sub = (r.sub as string) ?? null
+    const sub = (r.li_sub as string) ?? null
     return {
-      itemId: r.item_id as number,
-      sortOrder: r.sort_order as number,
-      note: (r.note as string) ?? null,
-      entityId: r.entity_id as number,
-      name: (r.name as string) ?? 'Untitled',
+      itemId: r.li_item_id as number,
+      sortOrder: r.li_sort_order as number,
+      note: (r.li_note as string) ?? null,
+      entityId: r.li_entity_id as number,
+      name: (r.li_name as string) ?? 'Untitled',
       subtitle: isMedia ? (sub ? MEDIA_LABEL[sub] ?? sub : null) : sub,
-      imagePath: (r.image as string) ?? null,
-      mediaType: isMedia ? ((sub as MediaType) ?? null) : null
+      imagePath: (r.li_image as string) ?? null,
+      mediaType: isMedia ? ((sub as MediaType) ?? null) : null,
+      media: isMedia ? mapMediaSummary(r) : null,
+      appearsIn: null
     }
   })
+  if (base.kind === 'character') {
+    const debut = characterDebuts(id)
+    for (const item of rows) item.appearsIn = debut.get(item.entityId) ?? null
+  }
   return { ...base, items: rows }
+}
+
+// Each listed character's debut: the earliest-released title they appear in
+// (undated titles last), then the billing order. Joined from this list's own
+// items, so the work is list-sized and seeks idx_media_character_character.
+function characterDebuts(listId: number): Map<number, NonNullable<ListEntry['appearsIn']>> {
+  const rows = getSqlite()
+    .prepare(
+      `SELECT character_id, media_id, title, media_type FROM (
+         SELECT mc.character_id, m.id AS media_id, m.title, m.media_type,
+                ROW_NUMBER() OVER (
+                  PARTITION BY mc.character_id
+                  ORDER BY m.release_date IS NULL, m.release_date, mc.sort_order IS NULL,
+                           mc.sort_order, m.id
+                ) AS rn
+         FROM list_item li
+         JOIN media_character mc ON mc.character_id = li.entity_id
+         JOIN media_item m ON m.id = mc.media_id
+         WHERE li.list_id = ?
+       ) WHERE rn = 1`
+    )
+    .all(listId) as { character_id: number; media_id: number; title: string; media_type: MediaType }[]
+  return new Map(
+    rows.map((r) => [r.character_id, { id: r.media_id, title: r.title, mediaType: r.media_type }])
+  )
 }
 
 export function create(input: ListInput): number {

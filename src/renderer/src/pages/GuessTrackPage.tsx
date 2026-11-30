@@ -37,6 +37,7 @@ import StudySessionFrame, {
   SessionFeedback
 } from '../components/StudySessionFrame'
 import CoverImage from '../components/CoverImage'
+import QuizThemeVideo from '../components/quiz/QuizThemeVideo'
 import { Group, Pill } from '../components/PillGroup'
 import { api } from '../lib/api'
 import { qk } from '../lib/queryKeys'
@@ -857,13 +858,35 @@ export default function GuessTrackPage() {
       ) : audioLoading || !current || !entry ? (
         <div className="py-16 text-center text-gray-400">Resolving playable audio…</div>
       ) : revealed ? (
-        <div className="grid gap-7 md:grid-cols-[220px_minmax(0,1fr)] md:items-center">
-          <CoverImage
-            path={entry.coverPath}
-            alt={entry.title}
-            fallback={source === 'music' ? 'music' : 'initial'}
-            className={`${source === 'music' ? 'aspect-square' : 'aspect-[2/3]'} w-full`}
-          />
+        <div
+          className={`grid gap-7 md:items-center ${
+            entry.videoPath
+              ? 'md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'
+              : 'md:grid-cols-[220px_minmax(0,1fr)]'
+          }`}
+        >
+          {(() => {
+            const cover = (
+              <CoverImage
+                path={entry.coverPath}
+                alt={entry.title}
+                fallback={source === 'music' ? 'music' : 'initial'}
+                className={`${source === 'music' ? 'aspect-square' : 'aspect-[2/3]'} w-full max-w-[220px]`}
+              />
+            )
+            // A saved theme video takes the cover's place, beside the answer.
+            return entry.videoPath ? (
+              <QuizThemeVideo
+                key={entry.key}
+                path={entry.videoPath}
+                trackId={`quiz-guess-track-${entry.key}`}
+                label={`Video of ${entry.title}, ${entry.context}`}
+                fallback={cover}
+              />
+            ) : (
+              cover
+            )
+          })()}
           <div className="min-w-0">
             <p className={round.status === 'correct' ? 'text-sm font-semibold text-green-400' : 'text-sm font-semibold text-red-400'}>
               {round.status === 'correct' ? 'Track identified' : 'Track missed'}

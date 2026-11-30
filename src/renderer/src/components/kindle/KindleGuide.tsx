@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
+import Dialog from '../Dialog'
 
 // The Kindle page's how-to: what NaviHUB does with the Kindle, how to connect
-// it on each machine, and what each import rule means. Collapsed by default so
-// the page stays a tool; every part opens on its own.
+// it on each machine, and what each import rule means. It opens in a dialog
+// from the page header so the page stays a tool; every part opens on its own.
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -13,11 +14,23 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-export default function KindleGuide() {
+export default function KindleGuideDialog({ onClose }: { onClose: () => void }) {
+  const headingId = useId()
   return (
-    <section className="mb-6" aria-label="How the Kindle page works">
-      <h2 className="label mb-2">How it works</h2>
-      <div className="space-y-2">
+    <Dialog
+      labelledBy={headingId}
+      onClose={onClose}
+      panelClassName="card flex max-h-full w-full max-w-2xl flex-col p-5"
+    >
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <h2 id={headingId} className="text-lg font-semibold">
+          How the Kindle page works
+        </h2>
+        <button type="button" className="btn-ghost" aria-label="Close" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <section className="-mr-2 space-y-2 overflow-y-auto pr-2" aria-label="How the Kindle page works">
         <Part title="What NaviHUB does with your Kindle">
           <p>
             It reads KOReader&apos;s files: reading progress, finished status, highlights and reading time. Nothing
@@ -44,7 +57,7 @@ export default function KindleGuide() {
           <p>
             <strong>Windows:</strong> NaviHUB cannot read the Kindle directly yet. With Explorer, copy the
             Kindle&apos;s <code>documents</code> and <code>koreader</code> folders into one folder on the PC, then
-            choose that folder under Copied Kindle folder below. A connected Kindle is always used first.
+            choose that folder on this page. A connected Kindle is always used first.
           </p>
           <p>
             To help build direct Windows access, run the read-only probe once with the Kindle plugged in:{' '}
@@ -141,7 +154,7 @@ export default function KindleGuide() {
             <li>A book sent from its page links to that book by itself, so its progress imports with no linking.</li>
           </ul>
         </Part>
-      </div>
-    </section>
+      </section>
+    </Dialog>
   )
 }

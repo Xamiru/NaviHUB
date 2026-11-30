@@ -5,7 +5,7 @@ export default defineEvent({
   names: [
     { text: 'Rise of Timur', lang: 'en', role: 'primary' }
   ],
-  researched: '2026-10-16',
+  researched: '2026-11-21',
   type: 'founding',
   start: {
     alts: [
@@ -94,7 +94,8 @@ export default defineEvent({
     }
   ],
   related: [
-    { ref: 'event:timurs-conquest-of-iran', rel: 'followed-by' }
+    { ref: 'event:timurs-conquest-of-iran', rel: 'followed-by' },
+    { ref: 'event:death-of-abu-said-and-the-collapse-of-the-ilkhanate', rel: 'preceded-by' }
   ],
   sections: [
     {

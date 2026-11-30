@@ -10,7 +10,8 @@ to library books, manga series (chapter progress from comic file names), Undo.
 **Key files** — `src/main/kindle/` (`luaLiteral.ts`, `kindleCore.ts`, `kindleDevice.ts`, `kindleScan.ts`,
 `kindle.ts`), `src/main/repos/kindleRepo.ts`, `src/renderer/src/pages/KindlePage.tsx`,
 `src/renderer/src/components/kindle/` (`KindleReadingFact.tsx` is the manga detail page's reading
-time; `KindleGuide.tsx` is the page's how-to, which must change with these rules), `src/renderer/src/lib/kindle.ts`,
+time; `KindleGuide.tsx` is the page's how-to, opened as a dialog from the header's How it works, which
+must change with these rules), `src/renderer/src/lib/kindle.ts`,
 `src/main/kindle/epubBuild.ts`, `epubContent.ts`, `kindleBooks.ts`, the writer `kindleWrite.ts` /
 `kindleWriteCore.ts`, Send `kindleSend.ts`, the device lock `kindleBusy.ts`, the words
 `kindleVocabCore.ts`, and the Windows probe `scripts/kindle-probe.ps1`
@@ -338,3 +339,14 @@ table was). `kindle_series.series_key`
 is the folder's path under `documents/` as the device names it. Frozen strings: the
 `kindle_book.origin` values, the device folder `documents/NaviHUB/` and the marker
 `documents/NaviHUB/.navihub-device.json` (both for Send to Kindle, `kindleCore.ts`).
+
+## Page layout (2026-11-20)
+
+Two columns from `lg`: the Kindle on the left, tools that work without a device on the right
+(Unfinished sends, Make a book, and the copied folder once a Kindle is connected). With no device the
+left column is one connect card: three steps with Check Kindle as the page's one filled button, beside
+the copied-folder fallback. After a check the device strip (storage bar, KOReader, counts, last import)
+leads, then **Needs linking** (unlinked books and manga series in one list, each with its best
+suggestion and a search), then **Linked to your library** as library covers on Books/Manga tabs.
+Import from Kindle is the filled button once a device is found; Check Kindle becomes Check again.
+Status rows carry `mediaCover` (the linked item's `cover_path`) for those covers.

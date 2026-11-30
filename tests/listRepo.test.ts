@@ -86,4 +86,61 @@ describe('listRepo', () => {
     expect(listRepo.get(l1)!.items).toHaveLength(0)
     expect(listRepo.get(l2)!.items).toHaveLength(1)
   })
+  it('get() carries the title row for media lists', () => {
+    const listId = listRepo.create({ title: 'L', kind: 'media', ranked: true })
+    const id = Number(
+      db
+        .prepare(
+          `INSERT INTO media_item (media_type, title, release_date, status, score, metadata)
+           VALUES ('game', 'Game A', '2004-03-01', 'Completed', 9, '{"rawgRating":4.5}')`
+        )
+        .run().lastInsertRowid
+    )
+    listRepo.addItem(listId, id, 'best')
+    const [item] = listRepo.get(listId)!.items
+    expect(item.note).toBe('best')
+    expect(item.subtitle).toBe('Game')
+    expect(item.media).toMatchObject({
+      id,
+      mediaType: 'game',
+      title: 'Game A',
+      releaseDate: '2004-03-01',
+      status: 'Completed',
+      score: 9
+    })
+    expect(item.appearsIn).toBeNull()
+  })
+
+  it('get() gives each listed character its debut title', () => {
+    const listId = listRepo.create({ title: 'Chars', kind: 'character' })
+    const addTitle = (title: string, date: string | null): number =>
+      Number(
+        db
+          .prepare(`INSERT INTO media_item (media_type, title, release_date) VALUES ('anime', ?, ?)`)
+          .run(title, date).lastInsertRowid
+      )
+    const sequel = addTitle('Sequel', '2010-01-01')
+    const original = addTitle('Original', '2001-01-01')
+    const undated = addTitle('Undated', null)
+    const charId = (name: string): number =>
+      Number(db.prepare(`INSERT INTO character (name) VALUES (?)`).run(name).lastInsertRowid)
+    const hero = charId('Hero')
+    const loner = charId('Loner')
+    const nobody = charId('Nobody')
+    const link = db.prepare(
+      `INSERT INTO media_character (media_id, character_id, sort_order) VALUES (?, ?, ?)`
+    )
+    link.run(sequel, hero, 0)
+    link.run(original, hero, 5)
+    link.run(undated, hero, 0)
+    link.run(undated, loner, 1)
+    listRepo.addItem(listId, hero)
+    listRepo.addItem(listId, loner)
+    listRepo.addItem(listId, nobody)
+
+    const items = listRepo.get(listId)!.items
+    expect(items.map((i) => i.appearsIn?.title ?? null)).toEqual(['Original', 'Undated', null])
+    expect(items[0].appearsIn).toEqual({ id: original, title: 'Original', mediaType: 'anime' })
+    expect(items.every((i) => i.media === null)).toBe(true)
+  })
 })

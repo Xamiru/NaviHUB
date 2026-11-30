@@ -1,6 +1,7 @@
 import GamePlaythroughSection, { GameResumeCard } from '../components/GamePlaythroughSection'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Pager from '../components/Pager'
+import MediaTagRow from '../components/MediaTagRow'
 import { StatInline } from '../components/StatTile'
 import ActionMenu from '../components/ActionMenu'
 import Tabs, { TabPanel, type TabDef } from '../components/Tabs'
@@ -38,7 +39,8 @@ import GameLinksPanel from '../components/GameLinksPanel'
 import AchievementsSection from '../components/AchievementsSection'
 import ModsSection from '../components/ModsSection'
 import GameLaunchButton, { useHasLaunchTarget } from '../components/GameLaunchButton'
-import { PlayIcon, PauseIcon } from '../components/PlayerIcons'
+import { PlayIcon, PauseIcon, VideoIcon } from '../components/PlayerIcons'
+import ThemeVideoDialog from '../components/ThemeVideoDialog'
 import VideoEpisodesSection from '../components/VideoEpisodesSection'
 import FavoriteEpisodesSection from '../components/FavoriteEpisodesSection'
 import CoverageSection from '../components/japanese/CoverageSection'
@@ -292,16 +294,6 @@ export default function MediaDetailPage({ cfg }: { cfg: MediaConfig }) {
     season ? `${seasonLabel(season.season)} ${season.year}` : releaseYear
   ].filter(Boolean).join(' · ')
 
-  const tagRow = m.tags.length > 0 && (
-    <div className="mt-4 flex flex-wrap gap-2">
-      {m.tags.map((t) => (
-        <Link key={t.id} to={`/tags/${t.id}`} className="chip hover:text-accent">
-          {t.name}
-        </Link>
-      ))}
-    </div>
-  )
-
   return (
     // The optional full-page backdrop (an Art-tab image the user flagged) is an
     // absolute child of the page root, exactly as on the franchise page: pinned
@@ -355,7 +347,7 @@ export default function MediaDetailPage({ cfg }: { cfg: MediaConfig }) {
               <StandStats params={standParameters(m, scoreMax, cfg.logUnitLabel ? `${cfg.logUnitLabel}s` : 'units')} />
             )}
 
-            {tagRow}
+            <MediaTagRow tags={m.tags} />
 
             <div className="mt-auto flex flex-wrap items-center gap-2 pt-5">{actionRow}</div>
           </div>
@@ -1167,6 +1159,8 @@ function ThemesSection({ m, onChange }: { m: MediaDetail; onChange: () => void }
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [page, setPage] = usePersistedState('themePage', 0)
+  const [videoId, setVideoId] = useState<number | null>(null)
+  const closeVideo = useCallback(() => setVideoId(null), [])
   // Themes come from AnimeThemes matched on the AniList id.
   const canFetch = m.externalSource === 'anilist' && !!m.externalId
 
@@ -1233,6 +1227,7 @@ function ThemesSection({ m, onChange }: { m: MediaDetail; onChange: () => void }
             key={t.id}
             theme={t}
             onPlay={() => playTheme(t)}
+            onVideo={() => setVideoId(t.id)}
             fullVersion={fullVersions.get(t.id) ?? null}
           />
         ))}
@@ -1254,6 +1249,14 @@ function ThemesSection({ m, onChange }: { m: MediaDetail; onChange: () => void }
           {error && <span className="text-xs text-red-400">{error}</span>}
         </div>
       )}
+      {videoId != null && (
+        <ThemeVideoDialog
+          targets={themes.map((t) => ({ themeId: t.id, slug: t.slug, title: t.title, anime: m.title }))}
+          themeId={videoId}
+          onSelect={setVideoId}
+          onClose={closeVideo}
+        />
+      )}
     </Section>
   )
 }
@@ -1261,10 +1264,12 @@ function ThemesSection({ m, onChange }: { m: MediaDetail; onChange: () => void }
 function ThemeRow({
   theme,
   onPlay,
+  onVideo,
   fullVersion
 }: {
   theme: ThemeSong
   onPlay: () => void
+  onVideo: () => void
   fullVersion: MusicTrack | null
 }) {
   // The player resolves local-vs-remote audio lazily when the track starts, so
@@ -1332,6 +1337,14 @@ function ThemeRow({
           Play full version
         </button>
       )}
+      <button
+        className="btn-ghost shrink-0 px-2 py-1 text-xs"
+        onClick={onVideo}
+        title="Watch the video"
+        aria-label={`Watch the video of ${theme.title ?? 'theme song'}`}
+      >
+        <VideoIcon />
+      </button>
       <FavoriteButton
         active={favorite}
         variant="compact"

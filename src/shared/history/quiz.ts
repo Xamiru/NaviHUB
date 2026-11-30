@@ -50,6 +50,22 @@ export interface QuizPlaceFact {
   year: number
 }
 
+/** One dated term in a state's office, from a person page. */
+export interface QuizTermFact {
+  /** The state ref and its office, folded (succession.ts officeKey): one office, many holders. */
+  office: string
+  polity: string
+  state: string
+  title: string
+  person: string
+  personTitle: string
+  /** Years the term began and ended, both stated by a single undisputed, exact date. */
+  from: number
+  to: number
+  /** The reader has read the holder's or the state's page. */
+  read: boolean
+}
+
 /** The state over a point in a year, and its nearest neighbours that year. */
 export type StateLookup = (lon: number, lat: number, year: number) => { answer: string; others: string[]; approximate: boolean } | null
 
@@ -210,4 +226,59 @@ export function mapStateDeal(places: QuizPlaceFact[], lookup: StateLookup, lengt
     length
   )
   return out
+}
+
+/**
+ * Who held a state's office in a year strictly inside one holder's term (a
+ * handover year would have two right answers), against three other holders of
+ * the same office who were not in post that year, the nearest in time first.
+ * Only offices with four or more dated holders are asked.
+ */
+function officesOf(terms: QuizTermFact[]): Map<string, QuizTermFact[]> {
+  const byOffice = new Map<string, QuizTermFact[]>()
+  for (const t of terms) byOffice.set(t.office, [...(byOffice.get(t.office) ?? []), t])
+  return byOffice
+}
+
+/** Terms a question can be asked about: read, at least one full year inside, an office with four or more holders. */
+export function rulerAskable(terms: QuizTermFact[]): QuizTermFact[] {
+  const holders = new Map([...officesOf(terms)].map(([k, ts]) => [k, new Set(ts.map((x) => x.person)).size]))
+  return terms.filter((t) => t.read && t.to - t.from >= 2 && (holders.get(t.office) ?? 0) >= CHOICES)
+}
+
+export function rulerDeal(terms: QuizTermFact[], length: number, rng: () => number): HistoryQuizQuestion[] {
+  const byOffice = officesOf(terms)
+  const askable = rulerAskable(terms)
+  return balancedBuiltDeal(
+    askable,
+    length,
+    (t) => t.office,
+    (t): HistoryQuizQuestion | null => {
+      const year = t.from + 1 + Math.floor(rng() * (t.to - t.from - 1))
+      const inPost = new Set(byOffice.get(t.office)!.filter((x) => x.from <= year && year <= x.to).map((x) => x.person))
+      if (inPost.size !== 1) return null
+      const others = new Map<string, QuizTermFact>()
+      for (const x of byOffice.get(t.office)!) {
+        if (inPost.has(x.person)) continue
+        const d = Math.min(Math.abs(x.from - year), Math.abs(x.to - year))
+        const had = others.get(x.person)
+        if (!had || d < Math.min(Math.abs(had.from - year), Math.abs(had.to - year))) others.set(x.person, x)
+      }
+      if (others.size < CHOICES - 1) return null
+      const dist = (x: QuizTermFact) => Math.min(Math.abs(x.from - year), Math.abs(x.to - year))
+      const near = [...others.values()].sort((a, b) => dist(a) - dist(b)).slice(0, 6)
+      const wrong = shuffle(near, rng).slice(0, CHOICES - 1)
+      return {
+        kind: 'historyRuler',
+        key: `${t.office}|${year}`,
+        ref: t.polity,
+        state: t.state,
+        office: t.title,
+        year,
+        choices: shuffle([t, ...wrong], rng).map((x) => choice(x.person, x.personTitle)),
+        validKeys: [t.person]
+      }
+    },
+    rng
+  )
 }

@@ -7,6 +7,7 @@ import type { PresetKey } from './emulation/emulatorPresets'
 import type { JpReviewDirection } from './japanese/reviewDirections'
 import type {
   ArchiveKind,
+  Cite,
   Claim,
   EntityKind,
   FurtherReading,
@@ -15,6 +16,7 @@ import type {
   HistoryEntity,
   HistoryInterpretation,
   HistorySource,
+  KinRelation,
   MediaLinkKind,
   Quote,
   RegionKey
@@ -125,6 +127,14 @@ export interface Tag {
   id: number
   name: string
   category: string | null
+}
+
+// A tag as linked to one title. weight is the source's strength for this title
+// (0..1, null when unknown); group is the source's tag group, if it has one.
+export type MediaTagGroup = 'content' | 'technical' | 'sexual'
+export interface MediaTag extends Tag {
+  weight: number | null
+  group: MediaTagGroup | null
 }
 
 // Tag with per-media-type usage counts, for the /tags browse page.
@@ -309,6 +319,11 @@ export interface ListEntry {
   subtitle: string | null // media type label / native name / company type
   imagePath: string | null
   mediaType: MediaType | null // set only when kind === 'media', for the route
+  // The full title row (year, status, scores, synopsis) — media lists only.
+  media?: MediaSummary | null
+  // The character's debut title (earliest release), for "from <title>" —
+  // character lists only.
+  appearsIn?: { id: number; title: string; mediaType: MediaType } | null
 }
 
 export interface ListSummary extends List {
@@ -431,6 +446,25 @@ export interface ThemeSong {
   audioPath: string | null
   favorite: boolean // hearted on the Songs page / detail row
   artists: Person[]
+}
+
+// One opening/ending video AnimeThemes hosts for a theme.
+export interface ThemeVideo {
+  id: number
+  url: string // streamed unless a copy is saved
+  version: number | null // the theme's broadcast version (v1, v2, ...)
+  episodes: string | null // "1-12"
+  spoiler: boolean
+  nsfw: boolean
+  resolution: number | null
+  creditless: boolean
+  subbed: boolean
+  lyrics: boolean
+  uncensored: boolean
+  overlap: string | null // 'OVER' | 'TRANS': the episode runs into the video
+  source: string | null // 'BD' | 'DVD' | 'WEB' | ...
+  size: number | null // bytes
+  filePath: string | null // the copy saved for offline use
 }
 
 // ---- Theme song library (/anime/songs) ----
@@ -563,7 +597,8 @@ export interface TvSeason {
 export interface MediaDetail extends MediaItem {
   // The Art-tab image flagged as this item's full-page backdrop, or null.
   backgroundPath: string | null
-  tags: Tag[]
+  // Genres first, then strongest first, then by name.
+  tags: MediaTag[]
   companies: MediaCompanyLink[]
   cast: CastEntry[] // still used for staff (non voice-actor credits)
   characters: MediaCharacterEntry[] // the character-centric cast list
@@ -772,6 +807,8 @@ export interface QuizSong {
   artists: string[] // performer names, shown on the reveal card
   year: number | null // release year (seasonYear || release-date year) — distractor affinity
   genres: string[] // tag names — distractor affinity (shared-genre wrong answers are plausible)
+  // A saved copy of the theme's video, shown with the answer. Never streamed.
+  videoPath: string | null
 }
 
 // Narrows the song quiz pool. Omit a field (or pass null) to leave it unfiltered.
@@ -928,6 +965,7 @@ export type QuizKind =
   | 'historyQuote' // who said or wrote a quoted passage
   | 'historyDate' // the year a History event began
   | 'historyMapState' // which state held a place in a given year (map borders)
+  | 'historyRuler' // who held a state's office in a given year (person offices)
   | 'particles' // sentence-bank particle fill (MC over は/が/を/に/で…)
   | 'scramble' // sentence-bank chunk reordering (graded against the original)
   | 'contextReading' // typed reading of a kanji word inside a bank sentence
@@ -1524,6 +1562,9 @@ export interface TournamentEntry {
   imagePath: string | null // virtual-prefixed path for CoverImage
   audioPath: string | null // local playable path, resolvable via files.resolveUrl
   audioUrl: string | null // remote stream fallback (theme songs)
+  // A saved theme video, shown while that side plays. Optional: entries in a
+  // tournament saved before it existed have none.
+  videoPath?: string | null
 }
 
 // HowLongToBeat play-time estimates for a game or VN, stored (all in minutes)
@@ -4443,6 +4484,7 @@ export type TaskKind =
   | 'historyImages'
   | 'historyAttach'
   | 'historyDownload'
+  | 'themeVideo'
   | 'libraryExport'
   | 'libraryBackup'
   | 'libraryRestore'
@@ -6464,6 +6506,22 @@ export interface HistoryRefInfo {
   missing: boolean
 }
 
+/** One page in the Browse index (`/history/browse`). */
+export interface HistoryBrowseRow {
+  info: HistoryRefInfo
+  /** Decimal start year (birth for people), for the era filter and sorting. */
+  s: number | null
+  regions: RegionKey[]
+  /** Label-table key of the page's type (event type, polity type, role, topic…). */
+  types: string[]
+  /** Events, periods and states only. */
+  prominence: 1 | 2 | 3 | null
+  read: boolean
+  favorite: boolean
+  /** Interpretations: the pages they are about; the first is where they show. */
+  about: HistoryRefInfo[]
+}
+
 export interface HistoryTimelineItem {
   ref: string
   kind: 'event' | 'period' | 'polity'
@@ -6626,7 +6684,7 @@ export interface HistoryYear {
   died: HistoryRefInfo[]
 }
 
-export type HistoryQuizKind = 'historyChronology' | 'historyQuote' | 'historyDate' | 'historyMapState'
+export type HistoryQuizKind = 'historyChronology' | 'historyQuote' | 'historyDate' | 'historyMapState' | 'historyRuler'
 
 /** Read pages only (the default), or every page. */
 export type HistoryQuizScope = 'read' | 'all'
@@ -6677,6 +6735,15 @@ export type HistoryQuizQuestion =
       year: number
       /** Borders before 1886 are an approximate reconstruction. */
       approximate: boolean
+    })
+  | (HistoryQuizBase & {
+      kind: 'historyRuler'
+      /** The state page. */
+      ref: string
+      state: string
+      /** The office as its holders' pages title it. */
+      office: string
+      year: number
     })
 
 /** Questions each kind can deal from, for the quiz room. */
@@ -6785,10 +6852,20 @@ export interface HistoryArticleView {
   events: string[]
   /** Themes whose thread includes this entity. */
   themes: string[]
+  /** Person pages: family ties in both directions, cited (@shared/history/family). */
+  family: Array<{ person: string; rel: KinRelation; cites: Cite[] }>
+  /** State pages: the rulers joined by parent-child ties; empty unless two ties connect. */
+  rulingFamily: HistoryFamilyNode[]
   /** Further reading: works from other traditions (in `sources`, never footnoted). */
   furtherReading: FurtherReading[]
   /** State pages: the state's outline in each border version on the map. */
   territory: HistoryTerritory[]
+}
+
+export interface HistoryFamilyNode {
+  person: string
+  ruler: boolean
+  children: HistoryFamilyNode[]
 }
 
 export interface HistoryRuler {
@@ -6988,6 +7065,7 @@ export interface KindleDeviceBook {
   readSeconds: number
   mediaId: number | null
   mediaTitle: string | null
+  mediaCover: string | null // the linked library item's cover_path
   link: KindleBookOrigin | null
   // Library books whose title resembles this one; only for unlinked books.
   suggestions: KindleLinkSuggestion[]
@@ -7010,6 +7088,7 @@ export interface KindleDeviceSeries {
   readSeconds: number
   mediaId: number | null
   mediaTitle: string | null
+  mediaCover: string | null // the linked library manga's cover_path
   suggestions: KindleLinkSuggestion[]
 }
 

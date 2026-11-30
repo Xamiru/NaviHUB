@@ -5,7 +5,7 @@ export default defineEvent({
   names: [
     { text: 'Founding of the Ming dynasty', lang: 'en', role: 'primary' }
   ],
-  researched: '2026-10-16',
+  researched: '2026-11-21',
   type: 'founding',
   start: {
     alts: [
@@ -62,7 +62,8 @@ export default defineEvent({
       cites: [
         { source: 'britannica-1911-china', loc: { section: 'CHINA: History' } }
       ]
-    }
+    },
+    { ref: 'event:fall-of-the-yuan-dynasty', rel: 'preceded-by' }
   ],
   sections: [
     {

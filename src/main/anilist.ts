@@ -343,6 +343,9 @@ function replaceAniListTags(db: any, mediaId: number, tags: unknown): void {
     `DELETE FROM media_tag
      WHERE media_id=? AND tag_id IN (SELECT id FROM tag WHERE category IN ${IMPORTED_TAG_SCOPES_SQL})`
   ).run(mediaId)
+  // A kept link (a genre or hand-made tag AniList also lists) holds only this
+  // payload's strength, never a stale one from an earlier import.
+  db.prepare('UPDATE media_tag SET weight=NULL, tag_group=NULL WHERE media_id=?').run(mediaId)
   for (const raw of tags) {
     const t = raw as any
     const name = typeof t?.name === 'string' ? t.name.trim() : ''
@@ -350,8 +353,9 @@ function replaceAniListTags(db: any, mediaId: number, tags: unknown): void {
     if (t.isMediaSpoiler || t.isGeneralSpoiler || t.isAdult) continue
     db.prepare("INSERT OR IGNORE INTO tag (name, category) VALUES (?, 'anilist')").run(name)
     db.prepare(
-      'INSERT OR IGNORE INTO media_tag (media_id, tag_id) SELECT ?, id FROM tag WHERE name=?'
-    ).run(mediaId, name)
+      `INSERT INTO media_tag (media_id, tag_id, weight) SELECT ?, id, ? FROM tag WHERE name=?
+       ON CONFLICT(media_id, tag_id) DO UPDATE SET weight=excluded.weight`
+    ).run(mediaId, Math.round(Math.min(1, t.rank / 100) * 1000) / 1000, name)
   }
 }
 

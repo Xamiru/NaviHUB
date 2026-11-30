@@ -420,7 +420,11 @@ const api: NaviApi = {
     counts: () => ipcRenderer.invoke('themes:counts'),
     favorite: (themeId) => ipcRenderer.invoke('themes:favorite', themeId),
     setFavorite: (themeId, favorite) =>
-      ipcRenderer.invoke('themes:setFavorite', themeId, favorite)
+      ipcRenderer.invoke('themes:setFavorite', themeId, favorite),
+    videos: (themeId) => ipcRenderer.invoke('themes:videos', themeId),
+    fetchVideos: (themeId) => ipcRenderer.invoke('themes:fetchVideos', themeId),
+    saveVideo: (videoId) => ipcRenderer.invoke('themes:saveVideo', videoId),
+    removeSavedVideo: (videoId) => ipcRenderer.invoke('themes:removeSavedVideo', videoId)
   },
   pictures: {
     list: (mediaId, kind) => ipcRenderer.invoke('pictures:list', mediaId, kind),
@@ -478,6 +482,7 @@ const api: NaviApi = {
     mapPins: () => ipcRenderer.invoke('history:mapPins'),
     mapPolities: () => ipcRenderer.invoke('history:mapPolities'),
     themes: () => ipcRenderer.invoke('history:themes'),
+    browse: () => ipcRenderer.invoke('history:browse'),
     onThisDay: (month, day) => ipcRenderer.invoke('history:onThisDay', month, day),
     decade: (start) => ipcRenderer.invoke('history:decade', start),
     year: (year) => ipcRenderer.invoke('history:year', year),

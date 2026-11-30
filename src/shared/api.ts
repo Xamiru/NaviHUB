@@ -87,6 +87,7 @@ import type {
   HistoryMapPin,
   HistoryMapPolity,
   HistoryThemeRow,
+  HistoryBrowseRow,
   HistoryOnThisDay,
   HistorySaveResult,
   HistorySearchHit,
@@ -104,6 +105,7 @@ import type {
   ThemeSongCounts,
   ThemeSongEntry,
   ThemeSongFilter,
+  ThemeVideo,
   FranchiseArtStatus,
   ImageKind,
   ImageOverrideKind,
@@ -1050,6 +1052,13 @@ export interface NaviApi {
     counts(): Promise<ThemeSongCounts>
     favorite(themeId: number): Promise<boolean>
     setFavorite(themeId: number, favorite: boolean): Promise<void>
+    // A theme's opening/ending videos: the rows already known, no network.
+    videos(themeId: number): Promise<ThemeVideo[]>
+    // Ask AnimeThemes for them (songs saved before videos existed have none).
+    fetchVideos(themeId: number): Promise<ThemeVideo[]>
+    // Keep one for offline use / delete the saved copy.
+    saveVideo(videoId: number): Promise<ThemeVideo>
+    removeSavedVideo(videoId: number): Promise<void>
   }
   pictures: {
     // Wallpapers + fan art per media item; files live under pictures.dir.
@@ -1148,6 +1157,8 @@ export interface NaviApi {
     mapPolities(): Promise<HistoryMapPolity[]>
     /** Every theme across time, for the themes index. */
     themes(): Promise<HistoryThemeRow[]>
+    /** Every page and interpretation, for the Browse index (/history/browse). */
+    browse(): Promise<HistoryBrowseRow[]>
     /** Events dated to this month and day (Home's "On this day"). */
     onThisDay(month: number, day: number): Promise<HistoryOnThisDay[]>
     decade(start: number): Promise<HistoryDecade>

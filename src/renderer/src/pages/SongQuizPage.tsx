@@ -37,6 +37,7 @@ import { useTabLeaveGuard } from '../lib/browserTabs'
 import { loadQuizDefaults, SONG_SNIPPET_CHOICES } from '../lib/quizPrefs'
 import { audioDurationSeconds, audioOnsetSeconds } from '../lib/audioOnset'
 import { useQuizClip } from '../lib/quizClip'
+import QuizThemeVideo from '../components/quiz/QuizThemeVideo'
 
 type Phase = 'setup' | 'play' | 'summary'
 type ListSource = 'consumed' | 'all'
@@ -52,6 +53,8 @@ interface Stats {
 
 const TIMER_SECONDS = 20
 const AUTONEXT_MS = 3500
+// Long enough to see the video a saved theme brings to the answer.
+const AUTONEXT_VIDEO_MS = 8000
 // The answer clock starts anyway if a started clip is still silent this long.
 const HEARD_FALLBACK_MS = 8000
 const OFFSET_MAX_FRACTION = 0.6 // never start a clip past 60% of the song
@@ -502,7 +505,22 @@ export default function SongQuizPage() {
     setLives(livesLeft)
     setPicked(key)
     setAnswered(true)
-    if (autoNextRef.current) autoTimerRef.current = window.setTimeout(() => advance(), AUTONEXT_MS)
+    // A saved video shows with the answer, so its song plays under it: the clip
+    // may have been cut, and in reverse another option may be the one playing.
+    if (answer?.videoPath) {
+      const activePlayer = playerRef.current
+      if (activePlayer.track?.id === `quiz-${answer.themeId}`) {
+        if (!activePlayer.isPlaying) activePlayer.toggle()
+      } else {
+        void playSong(answer)
+      }
+    }
+    if (autoNextRef.current) {
+      autoTimerRef.current = window.setTimeout(
+        () => advance(),
+        answer?.videoPath ? AUTONEXT_VIDEO_MS : AUTONEXT_MS
+      )
+    }
   }
 
   function advance() {
@@ -905,7 +923,17 @@ export default function SongQuizPage() {
         </div>
       )}
 
-      {reverse ? (
+      {/* A saved video takes the question's place once it is answered, where it
+          is in view; the answer card below names the song. */}
+      {answered && current?.videoPath ? (
+        <QuizThemeVideo
+          key={current.themeId}
+          path={current.videoPath}
+          trackId={`quiz-${current.themeId}`}
+          label={`Video of ${[current.slug, current.title].filter(Boolean).join(' · ') || 'the theme'}, ${current.animeTitle}`}
+          className="mx-auto max-w-2xl"
+        />
+      ) : reverse ? (
         <div className="card p-8 text-center">
           <p className="text-sm uppercase tracking-widest text-gray-500">Which clip belongs to</p>
           {current && (

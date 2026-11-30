@@ -395,7 +395,9 @@ export const mediaTag = sqliteTable(
       .references(() => mediaItem.id, { onDelete: 'cascade' }),
     tagId: integer('tag_id')
       .notNull()
-      .references(() => tag.id, { onDelete: 'cascade' })
+      .references(() => tag.id, { onDelete: 'cascade' }),
+    weight: real('weight'),
+    tagGroup: text('tag_group')
   },
   (t) => ({
     // media_id (and media_id+tag_id) is covered by the unique index; the reverse
@@ -453,6 +455,42 @@ export const themeArtist = sqliteTable(
     bySong: index('idx_theme_artist_song').on(t.themeSongId),
     byPerson: index('idx_theme_artist_person').on(t.personId),
     uniq: unique('uniq_theme_artist').on(t.themeSongId, t.personId)
+  })
+)
+
+// ---------------------------------------------------------------------------
+// theme_video — the OP/ED videos AnimeThemes hosts, keyed by the theme's
+// external id (theme_song rows are re-inserted on refresh). file_path is the
+// copy saved for offline use.
+// ---------------------------------------------------------------------------
+export const themeVideo = sqliteTable(
+  'theme_video',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    mediaId: integer('media_id')
+      .notNull()
+      .references(() => mediaItem.id, { onDelete: 'cascade' }),
+    themeExternalId: text('theme_external_id').notNull(),
+    externalId: text('external_id').notNull(),
+    url: text('url').notNull(),
+    version: integer('version'),
+    episodes: text('episodes'),
+    spoiler: integer('spoiler', { mode: 'boolean' }).notNull().default(false),
+    nsfw: integer('nsfw', { mode: 'boolean' }).notNull().default(false),
+    resolution: integer('resolution'),
+    creditless: integer('creditless', { mode: 'boolean' }).notNull().default(false),
+    subbed: integer('subbed', { mode: 'boolean' }).notNull().default(false),
+    lyrics: integer('lyrics', { mode: 'boolean' }).notNull().default(false),
+    uncensored: integer('uncensored', { mode: 'boolean' }).notNull().default(false),
+    overlap: text('overlap'),
+    source: text('source'),
+    size: integer('size'),
+    audioUrl: text('audio_url'),
+    sortOrder: integer('sort_order'),
+    filePath: text('file_path')
+  },
+  (t) => ({
+    uniq: unique('uniq_theme_video').on(t.mediaId, t.themeExternalId, t.externalId)
   })
 )
 

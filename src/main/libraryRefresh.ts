@@ -132,7 +132,8 @@ function canServe(row: Pick<RefreshRow, 'external_source' | 'media_type'>, aspec
 
 // Rough seconds one title costs, from the pacing above and typical request
 // counts: AniList at one request per 2.1 s (a full anime pages its cast, about
-// four requests), a HowLongToBeat lookup about two seconds, the rest one
+// four requests), an AnimeThemes lookup shared by 20 anime, a HowLongToBeat
+// lookup about two seconds, the rest one
 // round trip plus the source's delay.
 export function estimateTitleSeconds(
   row: Pick<RefreshRow, 'external_source' | 'media_type'>,
@@ -141,7 +142,7 @@ export function estimateTitleSeconds(
   const only = aspectsForType(aspects, row.media_type)
   const full = only.includes('full')
   let s = 0
-  if (only.includes('themes')) s += 1.5
+  if (only.includes('themes')) s += 0.4
   if (only.includes('length') && !full) s += 2
   const rest = only.filter((a) => a !== 'themes' && a !== 'length')
   if (!rest.length) return s
@@ -196,14 +197,18 @@ export function preview(req: RefreshRequest): RefreshPreview {
 
 // One title. Dispatches on the ROW's source, not its media type: a game may be
 // a live 'steam' row or a legacy 'rawg' one, and only the row knows.
-export async function refreshOne(row: RefreshRow, aspects: RefreshAspect[]): Promise<boolean> {
+export async function refreshOne(
+  row: RefreshRow,
+  aspects: RefreshAspect[],
+  themeLookup?: themes.ThemeLookup
+): Promise<boolean> {
   // Hand each importer only the aspects its source can actually serve, so a
   // "episodes" tick on a movie is a no-op rather than an empty UPDATE.
   const only = aspectsForType(aspects, row.media_type)
   if (!only.length) return false
   let changed = false
   if (only.includes('themes')) {
-    changed = await themes.refreshThemes(row.id)
+    changed = await themes.refreshThemes(row.id, themeLookup)
   }
   // Source-free, and subsumed by a full re-import (the game importers look the
   // length up themselves).
@@ -393,7 +398,17 @@ export function start(
     failures: []
   }
 
-  const run = deps.run ?? refreshOne
+  // AnimeThemes answers 20 anime per request, so a run asks in batches.
+  const themeLookup = themes.batchedThemeLookup(
+    rows
+      .filter(
+        (row) =>
+          row.external_source === 'anilist' &&
+          aspectsForType(req.aspects, row.media_type).includes('themes')
+      )
+      .map((row) => Number(row.external_id))
+  )
+  const run = deps.run ?? ((row, aspects) => refreshOne(row, aspects, themeLookup))
 
   let handle: tasks.TaskHandle
   const runGate = cooperativeGate(

@@ -26,6 +26,8 @@ for it to be as pretty as possible without changing any existing screen, so ever
 (`manual`/`book`/`video`, frozen). Themes are free names in `quote_theme` (one row per quote,
 `COLLATE NOCASE`). Both are personal and wiped by the export sanitizer.
 
+**From History** (2026-11-20): a History quote's citation popover saves it here as a `manual` quote, the text verbatim with its published translation, the source's contributors as `speaker_name`, title and year as `source_title` and the locator; no new origin, because widening the `origin` CHECK needs a table rebuild.
+
 **Links are FK-less with snapshots.** `media_id`, `character_id`, `person_id` and `wrestler_id`
 (at most one speaker, a CHECK) carry no foreign keys, because a re-import prunes characters and a
 title can be deleted. `save()` resolves each id and stores its current name in `source_title` /

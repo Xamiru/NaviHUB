@@ -147,6 +147,7 @@ const HistoryHomePage = lazy(() => import('./pages/HistoryHomePage'))
 const HistoryArticlePage = lazy(() => import('./pages/HistoryArticlePage'))
 const HistorySourcesPage = lazy(() => import('./pages/HistorySourcesPage'))
 const HistoryThemesPage = lazy(() => import('./pages/HistoryThemesPage'))
+const HistoryBrowsePage = lazy(() => import('./pages/HistoryBrowsePage'))
 const HistoryMapPage = lazy(() => import('./pages/HistoryMapPage'))
 const HistoryYearPage = lazy(() => import('./pages/HistoryYearPage'))
 const HistoryQuizPage = lazy(() => import('./pages/HistoryQuizPage'))
@@ -644,6 +645,7 @@ export default function App() {
             <Route path="/history/place/:id" element={<HistoryArticlePage kind="place" />} />
             <Route path="/history/sources" element={<HistorySourcesPage />} />
             <Route path="/history/themes" element={<HistoryThemesPage />} />
+            <Route path="/history/browse" element={<HistoryBrowsePage />} />
             <Route path="/history/map" element={<HistoryMapPage />} />
             <Route path="/history/year/:year" element={<HistoryYearPage />} />
             <Route path="/history/quiz" element={<HistoryQuizPage />} />

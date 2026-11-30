@@ -117,6 +117,51 @@ describe('a live DB that predates newer columns', () => {
     db.close()
   })
 
+  it('adds tag strength and group to existing tag links without touching them', () => {
+    const db = new Database(':memory:')
+    db.pragma('foreign_keys = ON')
+    db.exec(initSql)
+    db.exec(`ALTER TABLE media_tag DROP COLUMN weight; ALTER TABLE media_tag DROP COLUMN tag_group;
+      INSERT INTO media_item(id,media_type,title) VALUES(1,'visual_novel','Old VN');
+      INSERT INTO tag(id,name,category) VALUES(1,'Mystery','VNDB'),(2,'Drama','genre');
+      INSERT INTO media_tag(media_id,tag_id) VALUES(1,1),(1,2);`)
+    db.exec(initSql)
+    runMigrations(db)
+    runMigrations(db)
+    expect(
+      db
+        .prepare(
+          `SELECT t.name, mt.weight, mt.tag_group FROM tag t JOIN media_tag mt ON mt.tag_id = t.id
+           WHERE mt.media_id = 1
+           ORDER BY t.category IS 'genre' DESC, mt.weight IS NULL, mt.weight DESC, t.name`
+        )
+        .all()
+    ).toEqual([
+      { name: 'Drama', weight: null, tag_group: null },
+      { name: 'Mystery', weight: null, tag_group: null }
+    ])
+    db.close()
+  })
+
+  // The build of 2026-11-25 created theme_video without audio_url; a laptop that
+  // launched it has the table, so CREATE TABLE IF NOT EXISTS will not add it.
+  it('adds audio_url to a theme_video table from the first video build', () => {
+    const db = new Database(':memory:')
+    db.pragma('foreign_keys = ON')
+    db.exec(initSql)
+    db.exec(`ALTER TABLE theme_video DROP COLUMN audio_url;
+      INSERT INTO media_item(id,media_type,title) VALUES(1,'anime','Cowboy Bebop');
+      INSERT INTO theme_video(media_id,theme_external_id,external_id,url,file_path)
+        VALUES(1,'578','100','https://v.animethemes.moe/CowboyBebop-OP1.webm','audio/theme-videos/a.webm');`)
+    db.exec(initSql)
+    runMigrations(db)
+    runMigrations(db)
+    expect(db.prepare('SELECT external_id, file_path, audio_url FROM theme_video').all()).toEqual([
+      { external_id: '100', file_path: 'audio/theme-videos/a.webm', audio_url: null }
+    ])
+    db.close()
+  })
+
   it('adds the launch method to pre-emulation game sessions and creates the emulation tables', () => {
     const db = new Database(':memory:')
     db.pragma('foreign_keys = ON')

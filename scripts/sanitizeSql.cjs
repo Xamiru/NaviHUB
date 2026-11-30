@@ -308,6 +308,8 @@ function sanitizeDb(db, input) {
       ]) run(sql)
     }
     if (!options.includeThemeAudio) run('UPDATE theme_song SET audio_path=NULL')
+    // Saved theme videos are never bundled, so the recipient streams instead.
+    run('UPDATE theme_video SET file_path=NULL')
   })()
 
   return options

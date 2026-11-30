@@ -1,5 +1,6 @@
 import { getSqlite } from './db/connection'
 import { upsertSharedPerson as sharedPerson } from './repos/personMatch'
+import { IMPORTED_TAG_SCOPES_SQL } from './repos/tagRepo'
 import type { RefreshAspect } from '@shared/refresh'
 import { downloadImages } from './files'
 import { updateActivity } from './progress'
@@ -8,7 +9,8 @@ import type {
   BulkListParams,
   BulkPreviewItem,
   ImportSearchResult,
-  ImportSummary
+  ImportSummary,
+  MediaTagGroup
 } from '@shared/types'
 
 // VNDB "Kana" HTTP API — public, no token needed for reads.
@@ -46,6 +48,29 @@ export async function vndbPost(endpoint: string, body: any): Promise<any> {
 // "p42" (producer). The generic import dialog passes a NUMBER, so a VN crosses
 // that boundary as the digits after the "v"; character/staff/producer ids stay
 // full strings (they never leave this module).
+const VNDB_TAG_GROUPS: Record<string, MediaTagGroup> = {
+  cont: 'content',
+  tech: 'technical',
+  ero: 'sexual'
+}
+
+// One VNDB tag as a link: its vote rating (0..3) scaled to 0..1, and VNDB's own
+// category as the group. Tags VNDB marks as lies are dropped.
+export function vndbTagLink(
+  tag: unknown
+): { name: string; weight: number | null; group: MediaTagGroup | null } | null {
+  if (!tag || typeof tag !== 'object') return null
+  const t = tag as { name?: unknown; rating?: unknown; lie?: unknown; category?: unknown }
+  const name = typeof t.name === 'string' ? t.name.trim() : ''
+  if (!name || t.lie) return null
+  const rating = typeof t.rating === 'number' && Number.isFinite(t.rating) ? t.rating : null
+  return {
+    name,
+    weight: rating === null ? null : Math.round(Math.min(1, Math.max(0, rating / 3)) * 1000) / 1000,
+    group: typeof t.category === 'string' ? (VNDB_TAG_GROUPS[t.category] ?? null) : null
+  }
+}
+
 const vidToNum = (id: string): number => Number(id.replace(/^v/, ''))
 const numToVid = (n: number): string => `v${n}`
 
@@ -325,7 +350,7 @@ export async function importVisualNovel(
     filters: ['id', '=', vid],
     fields:
       'id, title, alttitle, description, released, rating, votecount, length_minutes, length_votes, image.url, ' +
-      'languages, platforms, tags{id,name,rating,spoiler,lie}, relations{id,title,relation}, ' +
+      'languages, platforms, tags{id,name,rating,spoiler,lie,category}, relations{id,title,relation}, ' +
       'developers{id, name, original}, staff{id, name, original, role}, ' +
       'va{note, character.id, staff.id, staff.name, staff.original, staff.lang}'
   })
@@ -418,11 +443,21 @@ export async function importVisualNovel(
     if (partial) return { mediaId, title, studios: 0, cast: 0, staff: 0, created }
 
     mergeMetadata(db, mediaId, { vndbLanguages: m.languages ?? [], vndbPlatforms: m.platforms ?? [] })
-    db.prepare('DELETE FROM media_tag WHERE media_id=?').run(mediaId)
+    // Replaces the importer-owned links only: hand-made tags stay, and a kept
+    // link carries only this payload's strength and group.
+    db.prepare(
+      `DELETE FROM media_tag
+       WHERE media_id=? AND tag_id IN (SELECT id FROM tag WHERE category IN ${IMPORTED_TAG_SCOPES_SQL})`
+    ).run(mediaId)
+    db.prepare('UPDATE media_tag SET weight=NULL, tag_group=NULL WHERE media_id=?').run(mediaId)
     for (const tag of m.tags ?? []) {
-      if (tag.lie || !tag.name) continue
-      db.prepare("INSERT OR IGNORE INTO tag(name,category) VALUES(?,'VNDB')").run(tag.name)
-      db.prepare('INSERT OR IGNORE INTO media_tag(media_id,tag_id) SELECT ?,id FROM tag WHERE name=?').run(mediaId, tag.name)
+      const link = vndbTagLink(tag)
+      if (!link) continue
+      db.prepare("INSERT OR IGNORE INTO tag(name,category) VALUES(?,'VNDB')").run(link.name)
+      db.prepare(
+        `INSERT INTO media_tag(media_id,tag_id,weight,tag_group) SELECT ?,id,?,? FROM tag WHERE name=?
+         ON CONFLICT(media_id,tag_id) DO UPDATE SET weight=excluded.weight, tag_group=excluded.tag_group`
+      ).run(mediaId, link.weight, link.group, link.name)
     }
     db.prepare('DELETE FROM media_relation WHERE media_id=?').run(mediaId)
     const relations: Record<string, string> = { seq: 'SEQUEL', preq: 'PREQUEL', set: 'SAME_SETTING', alt: 'ALTERNATIVE', char: 'SHARES_CHARACTERS', side: 'SIDE_STORY', par: 'PARENT', fan: 'FANDISC', ser: 'SAME_SERIES', orig: 'ORIGINAL_GAME' }

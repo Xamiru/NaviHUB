@@ -46,6 +46,7 @@ import {
   RefRow
 } from '../components/history/HistoryBits'
 import SuccessionChart from '../components/history/SuccessionChart'
+import { FamilyList, RulingFamilyTree } from '../components/history/FamilyTree'
 import InterpretationsPanel from '../components/history/InterpretationsPanel'
 import { MediaRows } from '../components/history/HistoryMediaCards'
 import HistoryArchiveList from '../components/history/HistoryArchiveList'
@@ -681,8 +682,10 @@ export default function HistoryArticlePage({ kind }: { kind: Kind }) {
     ...(e.kind === 'theme' ? [{ id: 'thread', label: 'The thread', count: e.thread.length }] : []),
     ...(view.territory.length ? [{ id: 'territory', label: 'Territory', count: view.territory.length }] : []),
     ...(view.rulers.length ? [{ id: 'rulers', label: 'Rulers and officials', count: view.rulers.length }] : []),
+    ...(view.rulingFamily.length ? [{ id: 'ruling-family', label: 'Ruling family' }] : []),
     ...(view.events.length ? [{ id: 'state-events', label: 'Events', count: view.events.length }] : []),
     ...(view.dependencies.length ? [{ id: 'dependencies', label: 'Dependencies', count: view.dependencies.length }] : []),
+    ...(view.family.length ? [{ id: 'family', label: 'Family', count: view.family.length }] : []),
     ...(view.appearsIn.length ? [{ id: 'life', label: 'Took part in', count: view.appearsIn.length }] : []),
     ...(view.children.length ? [{ id: 'within', label: e.kind === 'period' ? 'In this period' : e.kind === 'polity' ? 'Within this state' : 'Within', count: view.children.length }] : []),
     ...(related.length || view.inbound.length ? [{ id: 'context', label: 'Before and after' }] : []),
@@ -801,6 +804,12 @@ export default function HistoryArticlePage({ kind }: { kind: Kind }) {
                 </SectionBlock>
               )}
 
+              {view.rulingFamily.length > 0 && (
+                <SectionBlock id="ruling-family" title="Ruling family" aside={<span className="text-xs text-ink-muted">Office holders joined by sourced parent-child ties</span>}>
+                  <RulingFamilyTree view={view} />
+                </SectionBlock>
+              )}
+
               {view.events.length > 0 && (
                 <SectionBlock id="state-events" title="Events">
                   <Timeline
@@ -822,6 +831,12 @@ export default function HistoryArticlePage({ kind }: { kind: Kind }) {
                       </div>
                     ))}
                   </div>
+                </SectionBlock>
+              )}
+
+              {view.family.length > 0 && (
+                <SectionBlock id="family" title="Family">
+                  <FamilyList view={view} />
                 </SectionBlock>
               )}
 

@@ -18,6 +18,8 @@ export interface GuessTrackEntry {
   answerLabel: string
   audioPath: string | null
   audioUrl: string | null
+  // A saved theme video, shown with the reveal (anime themes only).
+  videoPath?: string | null
   coverPath: string | null
   // Anime season year or album year; the first hint.
   year: number | null
@@ -98,6 +100,7 @@ export function guessTrackThemeEntry(song: QuizSong): GuessTrackEntry | null {
     answerLabel: `${title} — ${song.animeTitle}${song.slug ? ` (${song.slug})` : ''}`,
     audioPath: song.audioPath,
     audioUrl: song.audioUrl,
+    videoPath: song.videoPath,
     coverPath: song.coverPath,
     year: song.year,
     balanceKey: `anime-${song.mediaId}`

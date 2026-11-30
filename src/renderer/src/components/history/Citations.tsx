@@ -12,8 +12,12 @@ import {
   type Provenance,
   type Quote
 } from '@shared/history/schema'
+import type { QuoteInput } from '@shared/types'
+import { useQueryClient } from '@tanstack/react-query'
 import { usePopover } from '../../lib/hooks'
 import { api } from '../../lib/api'
+import { qk } from '../../lib/queryKeys'
+import { toast } from '../../lib/toast'
 
 // Footnotes for History pages. Every quote and fact carries a marker [n]
 // numbered by its source's first citation on the page (the order the main
@@ -110,8 +114,26 @@ export function SourceReference({ source, className = '' }: { source: HistorySou
   )
 }
 
-export function FootnoteMarker({ cite, provenance }: { cite: Cite; provenance?: Provenance }) {
+/** The quote book stores at most this much text; a longer passage is not offered, never cut. */
+const QUOTE_BOOK_MAX = 4000
+
+/** The Quotes section's fields for a History quote: the text verbatim, its source and locator as attribution. */
+export function quoteBookInput(quote: Quote, source: HistorySource | undefined): QuoteInput {
+  const year = source?.date.slice(0, 4)
+  return {
+    text: quote.text,
+    translation: quote.translation?.text ?? null,
+    speakerName: source ? contributorsText(source) || null : null,
+    sourceTitle: source ? [source.title, source.container ? `in ${source.container}` : null, year].filter(Boolean).join(', ') : quote.cite.source,
+    locator: locatorText(quote.cite.loc) || null,
+    origin: 'manual'
+  }
+}
+
+export function FootnoteMarker({ cite, provenance, quote }: { cite: Cite; provenance?: Provenance; quote?: Quote }) {
   const { sources, number } = useCitations()
+  const qc = useQueryClient()
+  const [saved, setSaved] = useState(false)
   const [open, setOpen] = useState(false)
   const id = useId()
   const { panelRef, triggerRef } = usePopover(open, () => setOpen(false), { initialFocus: 'panel' })
@@ -162,6 +184,21 @@ export function FootnoteMarker({ cite, provenance }: { cite: Cite; provenance?: 
               <Link to={`/history/source/${source.id}`} className="text-signal-link hover:underline" onClick={() => setOpen(false)}>
                 Everything from this source
               </Link>
+            )}
+            {quote && quote.text.length <= QUOTE_BOOK_MAX && (quote.translation?.text.length ?? 0) <= QUOTE_BOOK_MAX && (
+              <button
+                type="button"
+                className="text-signal-link hover:underline disabled:no-underline disabled:opacity-60"
+                disabled={saved}
+                onClick={async () => {
+                  await api.quotes.save(quoteBookInput(quote, source))
+                  setSaved(true)
+                  toast('Saved to Quotes', 'success')
+                  void qc.invalidateQueries({ queryKey: qk.quotes.all })
+                }}
+              >
+                {saved ? 'Saved to Quotes' : 'Save to Quotes'}
+              </button>
             )}
             {(provenance?.url || source?.url) && (
               <button
@@ -234,7 +271,7 @@ export function QuoteBlock({
         className={`${rtl ? 'border-r-2 pr-4 leading-loose' : 'border-l-2 pl-4'} border-line-strong ${text} text-ink-secondary`}
       >
         <Paragraphs text={quote.text} />
-        <FootnoteMarker cite={quote.cite} provenance={quote.provenance} />
+        <FootnoteMarker cite={quote.cite} provenance={quote.provenance} quote={quote} />
       </blockquote>
       {quote.translation && (
         <figcaption className="mt-2 border-l-2 border-line-subtle pl-4">

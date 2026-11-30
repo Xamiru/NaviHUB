@@ -1082,6 +1082,58 @@ function typeClause(filter: QuizLibFilter, where: string[], params: unknown[]): 
 // a remote stream), flattened with the anime it belongs to and its performers.
 // Filtering happens here; the renderer does the shuffling, option-picking and
 // scoring, so we return the whole matching set (a personal library is small).
+// The saved theme videos, keyed '<media_id>:<theme external id>'. Only videos
+// the user saved are ever shown in a quiz, so this reads the few rows that have
+// a file rather than joining every song to the whole table.
+interface SavedThemeVideo {
+  filePath: string
+  audioUrl: string | null
+  spoiler: boolean
+  sortOrder: number
+}
+function savedThemeVideos(db: ReturnType<typeof getSqlite>): Map<string, SavedThemeVideo[]> {
+  const out = new Map<string, SavedThemeVideo[]>()
+  const rows = db
+    .prepare(
+      `SELECT media_id, theme_external_id, file_path, audio_url, spoiler, sort_order
+       FROM theme_video WHERE file_path IS NOT NULL`
+    )
+    .all() as Record<string, unknown>[]
+  for (const r of rows) {
+    const key = `${r.media_id}:${r.theme_external_id}`
+    out.set(key, [
+      ...(out.get(key) ?? []),
+      {
+        filePath: r.file_path as string,
+        audioUrl: (r.audio_url as string) ?? null,
+        spoiler: !!r.spoiler,
+        sortOrder: (r.sort_order as number) ?? 1000
+      }
+    ])
+  }
+  return out
+}
+
+// The copy cut from the audio the quiz plays keeps pictures and music together;
+// then a version without spoilers, then the listing's own order.
+export function pickSavedVideo(
+  saved: readonly SavedThemeVideo[] | undefined,
+  songAudioUrl: string | null
+): string | null {
+  if (!saved?.length) return null
+  const rank = (v: SavedThemeVideo): number[] => [
+    songAudioUrl && v.audioUrl === songAudioUrl ? 0 : 1,
+    v.spoiler ? 1 : 0,
+    v.sortOrder
+  ]
+  return [...saved].sort((a, b) => {
+    const ra = rank(a)
+    const rb = rank(b)
+    const at = ra.findIndex((n, i) => n !== rb[i])
+    return at < 0 ? 0 : ra[at] - rb[at]
+  })[0].filePath
+}
+
 export function songPool(filter: QuizSongFilter = {}): QuizSong[] {
   const db = getSqlite()
 
@@ -1129,7 +1181,7 @@ export function songPool(filter: QuizSongFilter = {}): QuizSong[] {
   // renderer can pick plausible distractors (@shared/quizDistractors).
   const rows = db
     .prepare(
-      `SELECT ts.id AS ts_id, ts.slug, ts.type, ts.title,
+      `SELECT ts.id AS ts_id, ts.slug, ts.type, ts.title, ts.external_id,
               ts.audio_url, ts.audio_path, ts.sort_order,
               mi.id AS media_id, mi.title AS anime_title,
               mi.cover_path, mi.status,
@@ -1146,6 +1198,7 @@ export function songPool(filter: QuizSongFilter = {}): QuizSong[] {
     )
     .all(...params) as Record<string, unknown>[]
 
+  const videos = savedThemeVideos(db)
   const byId = new Map<number, QuizSong>()
   for (const r of rows) {
     const tid = r.ts_id as number
@@ -1164,7 +1217,11 @@ export function songPool(filter: QuizSongFilter = {}): QuizSong[] {
         status: (r.status as string) ?? null,
         artists: [],
         year: (r.year as number | null) ?? null,
-        genres: r.genre_csv ? String(r.genre_csv).split(',') : []
+        genres: r.genre_csv ? String(r.genre_csv).split(',') : [],
+        videoPath: pickSavedVideo(
+          videos.get(`${r.media_id}:${r.external_id}`),
+          (r.audio_url as string) ?? null
+        )
       }
       byId.set(tid, s)
     }

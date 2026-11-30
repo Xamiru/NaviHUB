@@ -80,7 +80,8 @@ export function tournamentPool(source: TournamentSource): TournamentEntry[] {
         subtitle: [s.animeTitle, s.artists.join(', ')].filter(Boolean).join(' · '),
         imagePath: s.coverPath,
         audioPath: s.audioPath,
-        audioUrl: s.audioUrl
+        audioUrl: s.audioUrl,
+        videoPath: s.videoPath
       }))
 
     case 'characters': {

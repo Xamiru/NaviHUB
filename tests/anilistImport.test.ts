@@ -328,6 +328,18 @@ describe('importAnime', () => {
     expect(db.prepare(`SELECT category FROM tag WHERE name='Time Travel'`).get()).toEqual({
       category: 'anilist'
     })
+    // The rank is kept as the link's strength (0..1); genres stay unweighted.
+    expect(
+      db
+        .prepare(
+          `SELECT t.name, mt.weight FROM media_tag mt JOIN tag t ON t.id=mt.tag_id
+           WHERE mt.media_id=? AND t.name IN ('Time Travel', 'Action') ORDER BY t.name`
+        )
+        .all(mediaId)
+    ).toEqual([
+      { name: 'Action', weight: null },
+      { name: 'Time Travel', weight: 0.9 }
+    ])
 
     // A hand-added tag has no category; AniList dropping Time Travel must not take it.
     const manual = Number(db.prepare(`INSERT INTO tag (name) VALUES ('Rewatch')`).run().lastInsertRowid)

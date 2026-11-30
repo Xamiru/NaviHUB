@@ -56,6 +56,11 @@ def dates(mods):
         for path, value, cites in found:
             v = value.get('d') if isinstance(value, dict) and 'd' in value else value
             for c in cites:
+                if '_at' not in c:
+                    # A cite built without a cached paragraph (a Library of Congress
+                    # authority heading or 046 field): nothing to show beside it.
+                    print(f"{kind}:{e.get('id')}{path} = {v}  [{c['source']}] (no cached paragraph)")
+                    continue
                 url, i = c['_at']
                 text = fetch.paragraphs(url)[i]
                 year = str(v)[:4] if isinstance(v, str) else None

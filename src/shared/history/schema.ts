@@ -170,6 +170,19 @@ export const PARTICIPANT_ROLES = {
 } as const
 export type ParticipantRole = keyof typeof PARTICIPANT_ROLES
 
+/**
+ * Family ties between people (frozen keys). Stored on either person's page,
+ * cited like any claim; the other direction is derived (a parent's page
+ * lists the child without storing it).
+ */
+export const KIN_RELATIONS = {
+  parent: 'Parent',
+  child: 'Child',
+  spouse: 'Spouse',
+  sibling: 'Sibling'
+} as const
+export type KinRelation = keyof typeof KIN_RELATIONS
+
 export const PERSON_ROLES = {
   monarch: 'Monarch',
   'head-of-state': 'Head of state',
@@ -651,6 +664,13 @@ export interface Office {
   cites: Cite[]
 }
 
+/** One family tie: `person` is this page's `rel` (its parent, child, spouse or sibling). */
+export interface Kin {
+  person: Ref
+  rel: KinRelation
+  cites: Cite[]
+}
+
 export interface HistoryPerson extends Named {
   kind: 'person'
   born?: Claim<HistDate>
@@ -660,6 +680,8 @@ export interface HistoryPerson extends Named {
   regions: RegionKey[]
   roles: PersonRole[]
   offices?: Office[]
+  /** Family ties, each cited; the reverse ties are derived. */
+  family?: Kin[]
   portrait?: ImageRef
   sections: Section[]
   archive?: ArchiveSuggestion[]

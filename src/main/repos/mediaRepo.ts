@@ -1,6 +1,13 @@
 import { getSqlite } from '../db/connection'
 import { communityScoreSql } from './communityScore'
-import { mapMedia, mapMediaSummary, mapTag, mapPerson, mapCompany, mapCharacter } from './mappers'
+import {
+  mapMedia,
+  mapMediaSummary,
+  mapMediaTag,
+  mapPerson,
+  mapCompany,
+  mapCharacter
+} from './mappers'
 import * as listRepo from './listRepo'
 import * as tierListRepo from './tierListRepo'
 import * as settingsRepo from './settingsRepo'
@@ -660,11 +667,12 @@ export function get(id: number): MediaDetail | null {
 
   const tags = db
     .prepare(
-      `SELECT t.* FROM tag t JOIN media_tag mt ON mt.tag_id = t.id
-       WHERE mt.media_id = ? ORDER BY t.category IS 'genre' DESC, t.name`
+      `SELECT t.id, t.name, t.category, mt.weight, mt.tag_group FROM tag t JOIN media_tag mt ON mt.tag_id = t.id
+       WHERE mt.media_id = ?
+       ORDER BY t.category IS 'genre' DESC, mt.weight IS NULL, mt.weight DESC, t.name`
     )
     .all(id)
-    .map(mapTag)
+    .map(mapMediaTag)
 
   const companies = (
     db
@@ -908,9 +916,12 @@ export function get(id: number): MediaDetail | null {
   }
 }
 
+// Keeps the links that stay, so their imported weight and group survive an edit.
 function setTags(mediaId: number, tagIds: number[]): void {
   const db = getSqlite()
-  db.prepare('DELETE FROM media_tag WHERE media_id = ?').run(mediaId)
+  db.prepare(
+    'DELETE FROM media_tag WHERE media_id = ? AND tag_id NOT IN (SELECT value FROM json_each(?))'
+  ).run(mediaId, JSON.stringify(tagIds))
   const ins = db.prepare(
     'INSERT OR IGNORE INTO media_tag (media_id, tag_id) VALUES (?, ?)'
   )

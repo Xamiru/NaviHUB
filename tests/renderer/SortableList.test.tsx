@@ -36,6 +36,44 @@ function Harness({ persist }: { persist: (items: typeof SOURCE) => Promise<void>
   )
 }
 
+function MoveHarness({ persist }: { persist: (items: typeof SOURCE) => Promise<void> }) {
+  const source = useMemo(() => SOURCE, [])
+  const reorder = useOptimisticReorder(source, persist, () => undefined)
+  return (
+    <div>
+      <button onClick={() => void reorder.moveTo(2, 0)}>Second to top</button>
+      <ol>
+        {reorder.items.map((item) => (
+          <li key={item.itemId}>{item.label}</li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+describe('useOptimisticReorder moveTo', () => {
+  it('moves optimistically and persists the new order', async () => {
+    const user = userEvent.setup()
+    const persist = vi.fn<(items: typeof SOURCE) => Promise<void>>(async () => undefined)
+    render(<MoveHarness persist={persist} />)
+    await user.click(screen.getByRole('button', { name: 'Second to top' }))
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Second', 'First'])
+    expect(persist).toHaveBeenCalledWith([SOURCE[1], SOURCE[0]])
+  })
+
+  it('rolls back when persisting fails', async () => {
+    const user = userEvent.setup()
+    const persist = vi.fn<(items: typeof SOURCE) => Promise<void>>(async () => {
+      throw new Error('disk full')
+    })
+    render(<MoveHarness persist={persist} />)
+    await user.click(screen.getByRole('button', { name: 'Second to top' }))
+    await waitFor(() =>
+      expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['First', 'Second'])
+    )
+  })
+})
+
 describe('SortableList keyboard reordering', () => {
   it('exposes a named handle that keyboard users can lift and cancel', async () => {
     const user = userEvent.setup()

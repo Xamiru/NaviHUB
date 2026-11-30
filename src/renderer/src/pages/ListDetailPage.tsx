@@ -1,37 +1,53 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useLeaveDeleted } from '../lib/navState'
+import { useLeaveDeleted, usePersistedState } from '../lib/navState'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { qk } from '../lib/queryKeys'
-import { pathForEntity, KIND_LABEL, KIND_NOUN } from '../lib/listLinks'
-import CoverImage from '../components/CoverImage'
-import PageHeader from '../components/PageHeader'
+import { KIND_NOUN } from '../lib/listLinks'
+import { configFor } from '../lib/mediaConfig'
+import { completedStatusByType, useSettings } from '../lib/hooks'
+import { listStats } from '../lib/listStats'
+import { ENTRY_SHAPE } from '../lib/listEntryLook'
+import { LIST_VIEWS, loadListView, saveListView, type ListView } from '../lib/listViewPrefs'
 import PageStatus from '../components/PageStatus'
 import EmptyState from '../components/EmptyState'
 import ActionMenu from '../components/ActionMenu'
-import { SortableList, SortableRow, useOptimisticReorder } from '../components/SortableList'
+import { useOptimisticReorder } from '../components/SortableList'
 import UniversalPicker, { type PickedEntity } from '../components/UniversalPicker'
-import type { ListEntry, ListKind } from '@shared/types'
+import ListHero from '../components/lists/ListHero'
+import ListArrange from '../components/lists/ListArrange'
+import { ListCompactView, ListDetailedView, ListGridView } from '../components/lists/ListViews'
+import type { RankedEntry } from '../components/lists/ListEntryParts'
+import type { MediaType } from '@shared/types'
 import { confirmDialog } from '../lib/confirm'
 
+// A list opens as a showcase (Detailed / Grid / Compact); editing — drag,
+// type a position, notes, add, remove — lives behind Arrange.
 export default function ListDetailPage() {
   const { id } = useParams()
   const listId = Number(id)
   const leaveDeleted = useLeaveDeleted()
   const qc = useQueryClient()
+  const { data: settings } = useSettings()
 
   const { data: list, isLoading } = useQuery({
     queryKey: qk.lists.detail(listId),
     queryFn: () => api.lists.get(listId)
   })
 
+  const [arranging, setArranging] = usePersistedState('listArrange', false)
+  const [adding, setAdding] = usePersistedState('listAdding', false)
+  const [typeFilter, setTypeFilter] = usePersistedState<MediaType | null>('listType', null)
+  // null until the user picks: the list's own default (ranked → Detailed).
+  const [pickedView, setPickedView] = useState<ListView | null>(null)
+
   const invalidate = (): void => {
     qc.invalidateQueries({ queryKey: qk.lists.all })
   }
 
-  // Optimistic drag-reorder over the server's item list (shared with playlists).
-  const { items, setItems, sensors, onDragEnd } = useOptimisticReorder(
+  // Optimistic reorder over the server's item list (shared with playlists).
+  const { items, setItems, sensors, onDragEnd, moveTo } = useOptimisticReorder(
     list?.items,
     (next) =>
       api.lists.reorder(
@@ -41,13 +57,50 @@ export default function ListDetailPage() {
     invalidate
   )
 
+  const completedByType = useMemo(() => completedStatusByType(settings), [settings])
+  const ranked = list?.ranked ?? false
+
+  // Rank is the position in the whole list; the type filter only hides rows.
+  const allEntries: RankedEntry[] = useMemo(
+    () => items.map((item, i) => ({ item, rank: i + 1 })),
+    [items]
+  )
+  const types = useMemo(() => {
+    const seen: MediaType[] = []
+    for (const i of items) if (i.media && !seen.includes(i.media.mediaType)) seen.push(i.media.mediaType)
+    return seen
+  }, [items])
+  const mixed = types.length > 1
+  const activeType = typeFilter && types.includes(typeFilter) ? typeFilter : null
+  const entries = activeType
+    ? allEntries.filter((e) => e.item.media?.mediaType === activeType)
+    : allEntries
+  // Arrange shows the whole list, so its header counts the whole list too.
+  const statsSource = arranging ? allEntries : entries
+  const stats = useMemo(
+    () => listStats(statsSource.map((e) => e.item), completedByType),
+    [statsSource, completedByType]
+  )
+
   if (isLoading) return <PageStatus>Loading…</PageStatus>
   if (!list) return <PageStatus>List not found.</PageStatus>
 
   const kind = list.kind
   const listTitle = list.title
+  const view = pickedView ?? loadListView(ranked)
+  const empty = items.length === 0
+  // An empty list is never a dead end: the Add panel shows by itself.
+  const showPicker = adding || empty
+
+  function chooseView(v: ListView): void {
+    setPickedView(v)
+    saveListView(v)
+  }
 
   async function addEntity(e: PickedEntity) {
+    // Keep the panel open: on an empty list it was showing only because the
+    // list was empty, and the first add would otherwise close it mid-flow.
+    setAdding(true)
     await api.lists.addItem(listId, e.entityId)
     await qc.invalidateQueries({ queryKey: qk.lists.detail(listId) })
     invalidate()
@@ -76,122 +129,133 @@ export default function ListDetailPage() {
     invalidate()
   }
 
+  const actions = (
+    <>
+      {!empty && (
+        <button
+          className={showPicker ? 'btn-primary' : 'btn-ghost'}
+          aria-expanded={showPicker}
+          aria-controls="list-add-panel"
+          onClick={() => setAdding((v) => !v)}
+        >
+          Add
+        </button>
+      )}
+      {!empty && (
+        <button
+          className={arranging ? 'btn-primary' : 'btn-ghost'}
+          aria-pressed={arranging}
+          onClick={() => setArranging((v) => !v)}
+        >
+          {arranging ? 'Done' : 'Arrange'}
+        </button>
+      )}
+      <Link to={`/lists/${listId}/edit`} className="btn-ghost">
+        Edit
+      </Link>
+      <ActionMenu items={[{ label: 'Delete', onSelect: del, danger: true }]} />
+    </>
+  )
+
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
-      <PageHeader
-        back="history"
+      <ListHero
         title={list.title}
-        subtitle={
-          <>
-            {list.description && <span className="block text-gray-400">{list.description}</span>}
-            {KIND_LABEL[kind]} / {items.length} {items.length === 1 ? 'item' : 'items'}
-            {list.ranked && ' / Ranked collection'}
-          </>
+        description={list.description}
+        kind={kind}
+        ranked={ranked}
+        // The fan crops to portrait covers, so logo/clip/match lists skip it.
+        images={
+          ENTRY_SHAPE[kind] === 'portrait' ? items.slice(0, 5).map((i) => i.imagePath) : []
         }
-        actions={
-          <>
-            <Link to={`/lists/${listId}/edit`} className="btn-ghost">
-              Edit
-            </Link>
-            <ActionMenu items={[{ label: 'Delete', onSelect: del, danger: true }]} />
-          </>
-        }
+        backdrop={items.find((i) => i.imagePath)?.imagePath ?? null}
+        stats={stats}
+        actions={actions}
       />
 
-      <div className="mb-6 border-b border-base-700 pb-5">
-        <UniversalPicker
-          kind={kind}
-          excludeIds={items.map((i) => i.entityId)}
-          onPick={addEntity}
-        />
-      </div>
-
-      {items.length === 0 ? (
-        <EmptyState title={`No entries yet. Search above to add a ${KIND_NOUN[kind]}.`} />
-      ) : (
-        <SortableList
-          ids={items.map((i) => i.itemId)}
-          sensors={sensors}
-          onDragEnd={onDragEnd}
-          className="space-y-3"
-        >
-          {items.map((item, index) => (
-            <ListRow
-              key={item.itemId}
-              item={item}
-              index={index}
-              ranked={list.ranked}
-              kind={kind}
-              onRemove={removeItem}
-              onSaveNote={saveNote}
-            />
-          ))}
-        </SortableList>
+      {showPicker && (
+        <section id="list-add-panel" aria-label="Add to list" className="card mb-6 p-4">
+          <UniversalPicker
+            kind={kind}
+            autoFocus={!empty}
+            excludeIds={items.map((i) => i.entityId)}
+            onPick={addEntity}
+          />
+        </section>
       )}
-    </div>
-  )
-}
 
-function ListRow({
-  item,
-  index,
-  ranked,
-  kind,
-  onRemove,
-  onSaveNote
-}: {
-  item: ListEntry
-  index: number
-  ranked: boolean
-  kind: ListKind
-  onRemove: (itemId: number) => void
-  onSaveNote: (itemId: number, note: string | null) => void
-}) {
-  const [note, setNote] = useState(item.note ?? '')
-  useEffect(() => setNote(item.note ?? ''), [item.note])
-  const to = pathForEntity(kind, item.entityId, item.mediaType)
-
-  return (
-    <SortableRow id={item.itemId} className="card flex items-center gap-4 p-4">
-      {(handle) => (
+      {empty ? (
+        <EmptyState title={`No entries yet. Search above to add a ${KIND_NOUN[kind]}.`} />
+      ) : arranging ? (
         <>
-          {handle}
-          {ranked && (
-            <span className="w-10 shrink-0 text-center text-3xl font-semibold text-gray-400">
-              {index + 1}
-            </span>
-          )}
-          <Link to={to} className="shrink-0">
-            <CoverImage path={item.imagePath} alt={item.name} className="h-[84px] w-14 rounded" thumbWidth={120} />
-          </Link>
-          <div className="min-w-0 flex-1">
-            <Link to={to} className="line-clamp-1 font-medium hover:text-accent">
-              {item.name}
-            </Link>
-            {item.subtitle && <p className="mt-1 text-xs text-gray-500">{item.subtitle}</p>}
-            <label className="mt-3 block">
-              <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-gray-500">Collection note</span>
-              <input
-              className="input mt-1 py-1.5 text-xs"
-              placeholder="Add a note"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              onBlur={() => {
-                if ((item.note ?? '') !== note) onSaveNote(item.itemId, note.trim() || null)
-              }}
-              />
-            </label>
+          <p className="mb-3 text-xs text-gray-400">
+            Drag the handle (or focus it, press Space, use the arrow keys, press Space)
+            {ranked ? ', or type a new position' : ''}. Notes save when you leave the box.
+          </p>
+          <ListArrange
+            kind={kind}
+            items={items}
+            ranked={ranked}
+            sensors={sensors}
+            onDragEnd={onDragEnd}
+            onMoveTo={(itemId, index) => void moveTo(itemId, index)}
+            onRemove={removeItem}
+            onSaveNote={saveNote}
+          />
+        </>
+      ) : (
+        <>
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            {mixed && (
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Media type">
+                {[null, ...types].map((t) => (
+                  <button
+                    key={t ?? 'all'}
+                    className={`pill ${activeType === t ? 'pill-active' : ''}`}
+                    aria-pressed={activeType === t}
+                    onClick={() => setTypeFilter(t)}
+                  >
+                    {t ? configFor(t).singular : 'All'}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div
+              className="ml-auto flex overflow-hidden rounded border border-base-600"
+              role="group"
+              aria-label="View"
+            >
+              {LIST_VIEWS.map((v) => (
+                <button
+                  key={v.value}
+                  className={`px-3 py-1.5 text-xs ${
+                    view === v.value ? 'bg-accent/15 text-accent' : 'text-gray-400 hover:text-white'
+                  }`}
+                  aria-pressed={view === v.value}
+                  onClick={() => chooseView(v.value)}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <button
-            className="px-2 text-gray-500 hover:text-red-400"
-            onClick={() => onRemove(item.itemId)}
-            title="Remove from list"
-            aria-label="Remove"
-          >
-            ✕
-          </button>
+
+          {view === 'grid' ? (
+            <ListGridView kind={kind} entries={entries} ranked={ranked} mixed={mixed} listId={listId} />
+          ) : view === 'compact' ? (
+            <ListCompactView kind={kind} entries={entries} ranked={ranked} mixed={mixed} listId={listId} />
+          ) : (
+            <ListDetailedView
+              kind={kind}
+              entries={entries}
+              ranked={ranked}
+              mixed={mixed}
+              listId={listId}
+              podium={ranked && !activeType}
+            />
+          )}
         </>
       )}
-    </SortableRow>
+    </div>
   )
 }

@@ -11,7 +11,8 @@ vi.mock('../src/main/http', () => ({
 }))
 vi.mock('../src/main/files', () => ({ downloadImages: async () => new Map() }))
 vi.mock('../src/main/progress', () => ({ updateActivity: () => {} }))
-import { importVisualNovel } from '../src/main/vndb'
+import { importVisualNovel, vndbTagLink } from '../src/main/vndb'
+import * as mediaRepo from '../src/main/repos/mediaRepo'
 import { discoverBody, edition, refreshReleases, saveEdition } from '../src/main/vndbExplore'
 import * as reading from '../src/main/repos/vnReadingRepo'
 // @ts-expect-error maintenance JS
@@ -117,6 +118,51 @@ describe('VNDB discovery and personal preservation', () => {
     expect(() => saveEdition(mediaId, 'r999', 'Bad')).toThrow(/cached release/)
     sanitizeDb(db)
     expect(edition(mediaId)).toMatchObject({ selected: null, notes: '' })
+  })
+  it('stores tag strength and group so the strongest tags lead the detail page', async () => {
+    vn.tags = [
+      { id: 'g2', name: 'Amnesia', rating: 1.2, category: 'cont' },
+      { id: 'g3', name: 'ADV', rating: 2.4, category: 'tech' },
+      { id: 'g4', name: 'Sexual Content', rating: 3, category: 'ero' },
+      { id: 'g5', name: 'Time Loop', rating: 3, category: 'cont' },
+      { id: 'g6', name: 'False Tag', rating: 2, category: 'cont', lie: true }
+    ]
+    const { mediaId } = await importVisualNovel(17)
+    const tags = mediaRepo.get(mediaId)!.tags
+    expect(tags.map((t) => [t.name, t.weight, t.group])).toEqual([
+      ['Sexual Content', 1, 'sexual'],
+      ['Time Loop', 1, 'content'],
+      ['ADV', 0.8, 'technical'],
+      ['Amnesia', 0.4, 'content']
+    ])
+    // Saving the edit form with the same tags keeps their imported strength;
+    // a hand-added tag joins unweighted, after them.
+    const hand = Number(db.prepare("INSERT INTO tag (name) VALUES ('Favourite')").run().lastInsertRowid)
+    mediaRepo.update(mediaId, { tagIds: [...tags.map((t) => t.id), hand] })
+    expect(mediaRepo.get(mediaId)!.tags.map((t) => [t.name, t.weight])).toEqual([
+      ['Sexual Content', 1],
+      ['Time Loop', 1],
+      ['ADV', 0.8],
+      ['Amnesia', 0.4],
+      ['Favourite', null]
+    ])
+    // A re-import replaces VNDB's own links and leaves the hand-made one alone.
+    vn.tags = [{ id: 'g3', name: 'ADV', rating: 1.5, category: 'tech' }]
+    await importVisualNovel(17)
+    expect(mediaRepo.get(mediaId)!.tags.map((t) => [t.name, t.weight, t.group])).toEqual([
+      ['ADV', 0.5, 'technical'],
+      ['Favourite', null, null]
+    ])
+  })
+  it('reads a VNDB tag defensively', () => {
+    expect(vndbTagLink({ name: ' Mystery ', rating: 4, category: 'odd' })).toEqual({
+      name: 'Mystery',
+      weight: 1,
+      group: null
+    })
+    expect(vndbTagLink({ name: 'Mystery' })).toEqual({ name: 'Mystery', weight: null, group: null })
+    expect(vndbTagLink({ name: '' })).toBeNull()
+    expect(vndbTagLink(null)).toBeNull()
   })
   it('retains the last complete cache when a refresh fails', async () => {
     const { mediaId } = await importVisualNovel(17)

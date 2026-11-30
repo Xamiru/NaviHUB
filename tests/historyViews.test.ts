@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { buildIndex } from '../src/main/history/historyIndex'
+import { buildIndex, yearsLabel } from '../src/main/history/historyIndex'
 import {
   article,
   backlinks,
+  browseRows,
   decade,
   mapPins,
   overview,
@@ -97,6 +98,51 @@ describe('History index', () => {
     expect(index.quoteCount).toBe(11)
     expect(index.personal.has('person:my-grandfather')).toBe(true)
     expect(index.events.map((e) => e.ref)).toEqual(['event:sample-revolution', 'event:faraway-war'])
+  })
+})
+
+describe('History year labels', () => {
+  it('writes a dated range inside a span with a dash and drops a same-year bound', () => {
+    const c = [{ source: 'book-a', loc: { page: '1' } }]
+    const p = definePerson({
+      id: 'ranged',
+      names: [{ text: 'Ranged', lang: 'en', role: 'primary' }],
+      researched: '2026-11-21',
+      born: { alts: [{ value: { d: '0990', notAfter: '0999' }, cites: c }] },
+      died: { alts: [{ value: { d: '1072-11', notAfter: '1072-12' }, cites: c }] },
+      regions: ['iran'],
+      roles: ['monarch'],
+      sections: []
+    })
+    expect(yearsLabel(p)).toBe('990–999 to 1072')
+  })
+})
+
+describe('History browse index', () => {
+  it('lists every page and interpretation with its type, dates, region and marks', () => {
+    const marks = new Map([['event:faraway-war', { read: '2026-10-12', favorite: true }]])
+    const rows = browseRows(index, { marks, cached: ctx().cached })
+    const by = new Map(rows.map((r) => [r.info.ref, r]))
+    expect([...by.keys()].sort()).toEqual(
+      [...index.catalog.events.keys()].map((id) => `event:${id}`)
+        .concat([...index.catalog.people.keys()].map((id) => `person:${id}`))
+        .concat([...index.catalog.periods.keys()].map((id) => `period:${id}`))
+        .concat([...index.catalog.polities.keys()].map((id) => `polity:${id}`))
+        .concat([...index.catalog.places.keys()].map((id) => `place:${id}`))
+        .concat([...index.catalog.themes.keys()].map((id) => `theme:${id}`))
+        .concat([...index.catalog.interpretations.keys()].map((id) => `interpretation:${id}`))
+        .sort()
+    )
+    expect(by.get('event:faraway-war')).toMatchObject({ types: ['war'], regions: ['east-asia'], prominence: 2, read: true, favorite: true })
+    expect(by.get('event:faraway-war')!.s).toBeCloseTo(1978.4, 0)
+    expect(by.get('event:faraway-war')!.info.image?.cached).toBe('media/dl-x.jpg')
+    expect(by.get('person:my-grandfather')).toMatchObject({ types: ['other'], prominence: null, read: false })
+    expect(by.get('person:my-grandfather')!.info.personal).toBe(true)
+    // An interpretation borrows its subject's dates and regions and names it.
+    const debate = by.get('interpretation:sample-revolution-causes')!
+    expect(debate.about.map((a) => a.ref)).toEqual(['event:sample-revolution'])
+    expect(debate.regions).toEqual(by.get('event:sample-revolution')!.regions)
+    expect(debate.s).toBe(by.get('event:sample-revolution')!.s)
   })
 })
 
@@ -228,7 +274,7 @@ describe('History sources, search and backlinks', () => {
   it('finds the curated and personal links of a library title', () => {
     const links = backlinks(
       index,
-      { mediaType: 'movie', source: 'tmdb', externalId: '68734' },
+      [{ mediaType: 'movie', source: 'tmdb', externalId: '68734' }],
       [{ id: 3, ref: 'person:sample-person', mediaId: 7, kind: 'features-person' }],
       () => null
     )

@@ -32,6 +32,9 @@ export function useOptimisticReorder<T extends { itemId: number }>(
   setItems: Dispatch<SetStateAction<T[]>>
   sensors: SensorDescriptor<SensorOptions>[]
   onDragEnd: (e: DragEndEvent) => Promise<void>
+  // Moves one item to a 0-based position (clamped) — the type-a-position
+  // control. Same optimistic update and rollback as a drag.
+  moveTo: (itemId: number, index: number) => Promise<void>
 } {
   const [items, setItems] = useState<T[]>([])
   useEffect(() => {
@@ -47,7 +50,17 @@ export function useOptimisticReorder<T extends { itemId: number }>(
     if (!over || active.id === over.id) return
     const oldIndex = items.findIndex((i) => i.itemId === active.id)
     const newIndex = items.findIndex((i) => i.itemId === over.id)
-    if (oldIndex < 0 || newIndex < 0) return
+    await commit(oldIndex, newIndex)
+  }
+
+  async function moveTo(itemId: number, index: number): Promise<void> {
+    const oldIndex = items.findIndex((i) => i.itemId === itemId)
+    const newIndex = Math.max(0, Math.min(items.length - 1, Math.trunc(index)))
+    await commit(oldIndex, newIndex)
+  }
+
+  async function commit(oldIndex: number, newIndex: number): Promise<void> {
+    if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return
     const next = arrayMove(items, oldIndex, newIndex)
     setItems(next)
     try {
@@ -60,7 +73,7 @@ export function useOptimisticReorder<T extends { itemId: number }>(
     onPersisted()
   }
 
-  return { items, setItems, sensors, onDragEnd }
+  return { items, setItems, sensors, onDragEnd, moveTo }
 }
 
 export function SortableList({

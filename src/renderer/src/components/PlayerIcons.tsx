@@ -101,6 +101,17 @@ export function QueueIcon({ className }: IconProps) {
   )
 }
 
+export function VideoIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <g fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M2.5 4h7.5v8H2.5z" />
+        <path d="M10 7.2 13.5 5v6L10 8.8" />
+      </g>
+    </Svg>
+  )
+}
+
 export function ExpandIcon({ className }: IconProps) {
   return (
     <Svg className={className}>

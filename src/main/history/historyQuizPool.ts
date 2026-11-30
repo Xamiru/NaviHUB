@@ -3,17 +3,20 @@
 // gets its borders lookup injected, since the borders load separately.
 
 import { stateAtPoint } from '@shared/history/mapGeometry'
-import { primaryName, refOf, type HistorySource, type Quote } from '@shared/history/schema'
+import { primaryName, refOf, type Claim, type HistDate, type HistorySource, type Quote } from '@shared/history/schema'
 import {
   chronologyDeal,
   dateDeal,
   mapStateDeal,
   quoteDeal,
+  rulerAskable,
+  rulerDeal,
   titleGivesYear,
   type QuizEventFact,
   type QuizPlaceFact,
   type QuizQuoteFact,
   type QuizSpeakerFact,
+  type QuizTermFact,
   type StateLookup
 } from '@shared/history/quiz'
 import { seededRng } from '@shared/quizCore'
@@ -21,6 +24,7 @@ import type { HistoryBorders, HistoryMark, HistoryQuizCounts, HistoryQuizQuestio
 import { firstValue, refInfo, type CachedLookup, type HistoryIndex } from './historyIndex'
 import { lookup } from '@shared/history/model'
 import { yearOf } from '@shared/history/calendars'
+import { officeKey } from '@shared/history/succession'
 
 export interface QuizPoolContext {
   marks: Map<string, HistoryMark>
@@ -32,6 +36,7 @@ export interface QuizPools {
   quotes: QuizQuoteFact[]
   speakers: Map<string, QuizSpeakerFact>
   places: QuizPlaceFact[]
+  terms: QuizTermFact[]
 }
 
 function sourceLabel(s: HistorySource | undefined): string {
@@ -124,7 +129,39 @@ export function quizPools(index: HistoryIndex, scope: HistoryQuizScope, ctx: Qui
     const ref = refOf('person', p.id)
     if (!index.personal.has(ref)) speaker(ref)
   }
-  return { events, quotes, speakers, places }
+  // Dated terms in a state's offices. A term is usable only when its start and
+  // end are each one exact, undisputed date (a single alternative, no "c.").
+  const exactYear = (claim: Claim<HistDate> | undefined): number | null => {
+    if (!claim || claim.alts.length !== 1) return null
+    const v = claim.alts[0].value
+    return v.approx || v.notAfter ? null : yearOf(v.d)
+  }
+  const terms: QuizTermFact[] = []
+  for (const [polity, holders] of index.rulersOf) {
+    const state = lookup(c, polity)
+    if (state?.kind !== 'polity' || index.personal.has(polity)) continue
+    const stateNames = state.names.map((n) => n.text)
+    for (const h of holders) {
+      const p = lookup(c, h.ref)
+      const o = p?.kind === 'person' ? p.offices?.[h.office] : undefined
+      if (p?.kind !== 'person' || !o || index.personal.has(h.ref)) continue
+      const from = exactYear(o.start)
+      const to = exactYear(o.end)
+      if (from === null || to === null || to < from) continue
+      terms.push({
+        office: `${polity}|${officeKey(o.title, stateNames)}`,
+        polity,
+        state: primaryName(state),
+        title: o.title,
+        person: h.ref,
+        personTitle: primaryName(p),
+        from,
+        to,
+        read: read(h.ref) || read(polity)
+      })
+    }
+  }
+  return { events, quotes, speakers, places, terms }
 }
 
 export function quizCounts(pools: QuizPools): HistoryQuizCounts {
@@ -133,7 +170,8 @@ export function quizCounts(pools: QuizPools): HistoryQuizCounts {
     historyChronology: askable,
     historyDate: askable,
     historyQuote: pools.quotes.length,
-    historyMapState: pools.places.length
+    historyMapState: pools.places.length,
+    historyRuler: rulerAskable(pools.terms).length
   }
 }
 
@@ -170,9 +208,11 @@ export function quizDeal(
         ? dateDeal(pools.events, length, rng, latest)
         : request.kind === 'historyQuote'
           ? quoteDeal(pools.quotes, pools.speakers, length, rng)
-          : borders
-            ? mapStateDeal(pools.places, borders, length, rng)
-            : []
+          : request.kind === 'historyRuler'
+            ? rulerDeal(pools.terms, length, rng)
+            : borders
+              ? mapStateDeal(pools.places, borders, length, rng)
+              : []
   const image = (ref: string): string | null => (ref.includes(':') ? refInfo(index, ref, ctx.cached).image?.cached ?? null : null)
   return deal.map((q) => {
     const choices = q.kind === 'historyMapState' ? q.choices : q.choices.map((ch) => ({ ...ch, image: image(ch.key) }))

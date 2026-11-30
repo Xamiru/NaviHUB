@@ -1,4 +1,13 @@
-import type { MediaItem, MediaSummary, Person, Company, Character, Tag } from '@shared/types'
+import type {
+  MediaItem,
+  MediaSummary,
+  Person,
+  Company,
+  Character,
+  Tag,
+  MediaTag,
+  MediaTagGroup
+} from '@shared/types'
 
 // SQLite returns snake_case rows with 0/1 for booleans and JSON-as-text.
 // These mappers convert a raw row into the typed camelCase shape the UI uses.
@@ -98,4 +107,14 @@ export function mapCharacter(r: any): Character {
 
 export function mapTag(r: any): Tag {
   return { id: r.id, name: r.name, category: r.category ?? null }
+}
+
+const MEDIA_TAG_GROUPS = new Set<MediaTagGroup>(['content', 'technical', 'sexual'])
+
+export function mapMediaTag(r: any): MediaTag {
+  return {
+    ...mapTag(r),
+    weight: typeof r.weight === 'number' ? r.weight : null,
+    group: MEDIA_TAG_GROUPS.has(r.tag_group) ? r.tag_group : null
+  }
 }

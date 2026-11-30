@@ -138,7 +138,7 @@ better-sqlite3 at `userData/navihub.db`. There are **three schema surfaces**, no
 
 | Surface | DDL | Mirror / lifecycle | Guard |
 |---|---|---|---|
-| Main app DB | `src/main/db/init.sql` (147 tables) | `src/main/db/schema.ts` (Drizzle, types only) + `runMigrations()` in `db/connection.ts` | `tests/initLegacyDb.test.ts`, `tests/sanitizeCoverage.test.ts` |
+| Main app DB | `src/main/db/init.sql` (155 tables) | `src/main/db/schema.ts` (Drizzle, types only) + `runMigrations()` in `db/connection.ts` | `tests/initLegacyDb.test.ts`, `tests/sanitizeCoverage.test.ts` |
 | Dictionaries | `src/main/dict/init.sql` (29 tables) | `src/main/dict/dictDb.ts` DROP list + `ORPHAN_SWEEPS` (read by `sweepOrphans()`) | `tests/dictSchemaSync.test.ts` |
 | Games catalog | `src/main/gamesCatalogSchema.ts` | `gamesCatalogDb.ts`; script keeps its own copy | `tests/gamesCatalog.test.ts` |
 
@@ -207,6 +207,7 @@ Break one of these and something silently corrupts, leaks, or fails to start. Th
 | a `webContents.send` / `ipcRenderer.on` channel | `ALLOWED` in `tests/pushBridge.test.ts` | the push surface is deliberately frozen at `player:cmd` + `player:state`; everything else polls |
 | an importer's logic or ordering | consider `scripts/bulk-import.cjs` | it duplicates the import pipeline (known debt) |
 | `src/main/launchboxCatalogSchema.ts`, `titleKey` or the Bangumi reading parser | their copies in `scripts/build-games-catalog2.cjs` | the games catalog v2 is built by that script; guarded by `tests/launchboxCatalog.test.ts` |
+| the AnimeThemes query or `normalizeThemes` in `src/main/themes.ts` | the copies in `scripts/bulk-import.cjs` (the `at-normalize` block) | the headless importer would write different songs and the next refresh would rewrite them; guarded by `tests/themeImport.test.ts` |
 | `repos/personMatch.ts` (romaji folding, `adoptForAniList`) | the port in `scripts/bulk-import.cjs` | the headless AniList importer must adopt VN/game voice actors too; guarded by `tests/personMatch.test.ts` |
 | built-in Japanese course content (`src/main/db/japaneseSeed*.ts`) | `SEED_VERSION` in `japaneseSeedVersion.ts` (the test prints the new value) and `japaneseSeedKeys.lock.json` (append new keys; a corrected card front sets `key: '<old front>'`). A course's step is its position in `PACK_ORDER`; never write a `difficulty` literal | the startup content sync runs only when the version changes and matches library rows by those frozen keys; a vanished key orphans the rows already in libraries. Guarded by `tests/japaneseSeedSync.test.ts` |
 | a key in `PLATFORM_KEYS` (`@shared/emulation/platforms.ts`) | `src/renderer/src/assets/consoles/<key>-tile.webp`, `<key>-banner.webp` and a row in that folder's README | the Emulators hub shows every console's hardware photo; `tests/consoleArt.test.ts` fails on a missing image or provenance row |
@@ -223,11 +224,11 @@ Break one of these and something silently corrupts, leaks, or fails to start. Th
 
 ### The before-quit registry
 
-`src/main/index.ts` — **twenty-three calls, and the order is load-bearing**:
+`src/main/index.ts` — **twenty-four calls, and the order is load-bearing**:
 
 ```
 settleAllTasksOnQuit
-→ cancelActiveFootballSync → cancelHistoryJobs → cancelModJobs → cancelRomScan → cancelKindleJobs
+→ cancelActiveFootballSync → cancelHistoryJobs → cancelThemeVideoSaves → cancelModJobs → cancelRomScan → cancelKindleJobs
 → killActiveMusicDownload → killActiveUpdate
 → killActiveOcr → cancelActiveLibraryExport → cancelActiveLibraryBackup → cancelActiveStorageMove → cancelSlideshowSync → killSqlSandbox → stopActiveTts → stopQuizPools → stopAchievementWatcher → finalizeActiveGameSession
 → closeDatabase → closeCatalogDb → closeLaunchboxDb → closeDictDb

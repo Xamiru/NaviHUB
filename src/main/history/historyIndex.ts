@@ -26,6 +26,7 @@ import {
   type RegionKey
 } from '@shared/history/schema'
 import { prepareDocs, type PreparedDoc } from '@shared/history/search'
+import { familyIndex, type KinEdge } from '@shared/history/family'
 import type { HistoryImage, HistoryParticipation, HistoryRefInfo, HistoryUserEntity } from '@shared/types'
 
 export interface TimelineEntry {
@@ -67,6 +68,8 @@ export interface HistoryIndex {
   successors: Map<string, string[]>
   /** polity ref -> colonies and dependencies (states whose partOf names it). */
   dependencies: Map<string, string[]>
+  /** person ref -> family ties in both directions (@shared/history/family). */
+  family: Map<string, KinEdge[]>
   /** entity ref -> themes whose thread includes it. */
   themesOf: Map<string, string[]>
   /** source id -> citing ref -> number of quotes and claims citing it. */
@@ -93,7 +96,11 @@ function endYear(c: Claim<HistDate> | undefined): number | null {
 function yearOfDate(h: HistDate | undefined, short = true): string | null {
   if (!h) return null
   const y = h.d.replace(/^(-?\d{4}).*$/, '$1')
-  return formatHistDate({ ...h, d: y, notAfter: h.notAfter?.replace(/^(-?\d{4}).*$/, '$1') }, { short })
+  const na = h.notAfter?.replace(/^(-?\d{4}).*$/, '$1')
+  // A year range inside a span label reads "990–999 to 1060", never "990 to 999 to 1060";
+  // a bound in the same year as the date adds nothing at year precision.
+  if (!na || na === y) return formatHistDate({ ...h, d: y, notAfter: undefined }, { short })
+  return `${formatHistDate({ ...h, d: y, notAfter: undefined }, { short })}–${formatHistDate({ d: na }, { short })}`
 }
 
 /** "1978 to 1979", "1953", "1902 to 1989", "born 1919". */
@@ -297,6 +304,7 @@ export function buildIndex(entries: CatalogEntry[], personal: HistoryUserEntity[
     rulersOf: new Map(),
     successors: new Map(),
     dependencies: new Map(),
+    family: new Map(),
     themesOf: new Map(),
     citedBy: new Map(),
     quoteCount: 0,
@@ -304,6 +312,7 @@ export function buildIndex(entries: CatalogEntry[], personal: HistoryUserEntity[
   }
   const c = index.catalog
   const docs: Parameters<typeof prepareDocs>[0] = []
+  index.family = familyIndex(c.people.values(), (r) => c.people.has(r.slice('person:'.length)))
 
   const articles = [
     ...c.events.values(),

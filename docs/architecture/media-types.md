@@ -30,6 +30,17 @@ related VNs and language/platform metadata; partial refreshes return before thes
 child writes. The standalone bulk-import script has no VNDB import implementation
 to mirror. Existing library titles need a full VNDB re-import for these fields.
 
+**Tag strength and groups (2026-11-29).** VNDB keeps every tag except its lies, so a
+popular VN carries a hundred or more. Each `media_tag` link stores `weight` (0..1: VNDB's
+vote rating / 3, AniList's rank / 100; NULL for hand-made and other importers' links) and
+`tag_group` (VNDB's category as `content`/`technical`/`sexual`). `mediaRepo.get` orders a
+title's tags genres first, then strongest first, then by name. `MediaTagRow` on the detail
+header shows a long list as its 15 strongest non-sexual tags; "Show all N tags" lists every
+tag under its group. It is a length disclosure, not a spoiler control: spoiler tags show
+like any other. Saving the edit form keeps the weight of links it keeps (`setTags` deletes
+only removed ids). Links imported before this stay NULL and sort by name until a full
+re-import of the title.
+
 `/visual-novels/:id/editions` reads `vn_release_cache` offline. Refresh explicitly
 fetches every release page before replacing the cache; failures or the 3,000-release
 cap retain the last complete cache. Partial dates stay partial. `vn_edition` stores
@@ -233,6 +244,28 @@ Three optional orderings sit beside release order. `chrono` is in-universe story
 **Background** — ONE per franchise, pinned. `FranchiseCfg.heroUrl` (curated, curl-verified) is both the index-card image and the page's default background; the user replaces it with `Set background` in the header (`api.files.pickImage()` → a `media/` path in the settings row `franchise.<id>.background`, `''` = reset since settingsRepo has no delete; `franchiseBackgroundKey()` names it and `scripts/sanitizeSql.cjs` wipes `LIKE 'franchise.%'` on export). `FranchiseBackground.tsx` is a page-local absolute layer using **`background-attachment: fixed`** — anchored to the window viewport but painted only inside the page box, so it holds still while `main` scrolls and can never paint over the sidebar/Topbar; needs no shell widths and is immune to `ui.scale`. Preload-then-cross-fade on URL change, viewport-fixed base-900 gradient scrim. Per-game `bgUrl` on every entry stays **RESERVED** — nothing on the franchise page uses it (the first cut's hover/click per-game swap was explicitly rejected). The per-media background it was reserved alongside SHIPPED on 2026-08-17 as `media_image.is_background` + `MediaDetail.backgroundPath`, painted by this same component on every detail page (see "Right-click on an Art-tab tile" above); the reserved `ImageKind 'background'` is gone.
 
 Curated art (heroes, entry `bgUrl`, character `portraitUrl`) renders from the remote URL immediately (CSP allows `img-src https:`) while `src/main/franchiseArt.ts` caches it content-addressed via `downloadImage` — `franchise:ensureArt(id)` / `franchise:ensureHeroes()` fire a single-flight fire-and-forget batch (one `franchiseArt` task-registry row), `franchise:artStatus` is polled at 1.5 s while running, `franchise:artMap(id)` / `franchise:heroMap()` map url → cached rel path (`files.ts:dlFileName` is the extracted shared derivation; `tests/franchiseArt.test.ts`). Fandom's image CDN (`static.wikia.nocookie.net`) refuses requests without a Referer, so `artRequestHeaders` adds one for that host only; prefer Steam, AniList, TMDB, Nintendo or Wikimedia art over Fandom for new entries. Index cards load a cached hero through `thumbUrl(path, 480)` and fall back to the full file: curated heroes run from 1920×620 to 4496×2779, and decoding 31 of them at full size for 10rem banners dropped scroll frames. Adding a franchise = one data file + a `FRANCHISES` entry; nothing else changes. Curate ids from the public AniList/VNDB/Open Library APIs and TMDB's site (append `language=en-US`; this machine otherwise gets Turkish titles), never from memory.
+
+## Lists
+
+**List pages are view-first (2026-11-29).** `/lists/:id` opens as a showcase. Editing (drag, a type-a-position box on ranked lists, multi-line notes, remove) lives behind **Arrange**, and the picker sits behind **Add**. An empty list shows the Add panel by itself, so a new list is never a dead end.
+
+- **Header.** `components/lists/ListHero.tsx` blurs the first entry behind the title, fans the first covers (`FannedCovers`, shared with the index cards) and shows a stats strip from the pure `lib/listStats.ts`:
+  - entry count, and for media lists completed X of Y (resolved positionally with `completedStatusByType`), your average score and the type mix;
+  - for character lists, how many titles the characters come from.
+- **Views.** `components/lists/ListViews.tsx` has Detailed (editorial rows, plus a podium for a ranked list's top three), Grid (`MediaCard` for titles, with the rank above each tile) and Compact (a table).
+  - One choice covers every list and is remembered in `lib/listViewPrefs.ts` (localStorage `lists.view`).
+  - Before the user picks, ranked lists open in Detailed and unranked lists in Grid.
+- **Tile shapes.** `lib/listEntryLook.ts` maps each `ListKind` to a shape:
+  - portraits for titles and people;
+  - logos and crests uncropped (`!object-contain` on a neutral tile);
+  - 16:9 for clips;
+  - a text tile for matches, which have no image.
+- **Rank is the position in the full list.** A media-type filter (shown only for mixed lists) hides rows but never renumbers them, and the podium shows only with no filter set. Arrange always shows the whole list, so an order is never computed on a filtered subset. Type-a-position goes through `useOptimisticReorder().moveTo`, which has the same optimistic update and rollback as a drag.
+- **Data.** `listRepo.get` returns:
+  - `media` (the full `MediaSummary`) for media lists;
+  - `appearsIn` for character lists: the character's debut, meaning the earliest-released title (undated last), then billing order. This is joined from the list's own items, so it is list-sized and seeks `idx_media_character_character`.
+
+  Tier boards share `KIND` but not these fields.
 
 ## Tier lists
 

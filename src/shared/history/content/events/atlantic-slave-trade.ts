@@ -72,6 +72,16 @@ export default defineEvent({
     {
       ref: 'event:voyages-of-vasco-da-gama-and-the-portuguese-in-the-indian-ocean',
       rel: 'related'
+    },
+    {
+      ref: 'polity:kingdom-of-benin',
+      rel: 'related',
+      cites: [
+        {
+          source: 'loc-nigeria-country-study-1991',
+          loc: { section: 'The Slave Trade', para: '3' }
+        }
+      ]
     }
   ],
   sections: [

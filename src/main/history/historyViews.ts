@@ -16,6 +16,7 @@ import {
   yearLabel
 } from '@shared/history/calendars'
 import { lookup } from '@shared/history/model'
+import { rulingFamilyTree, type FamilyNode } from '@shared/history/family'
 import {
   REGIONS,
   mediaFileId,
@@ -37,6 +38,7 @@ import { normalizeForSearch, searchDocs } from '@shared/history/search'
 import type {
   HistoryArchiveItem,
   HistoryArticleView,
+  HistoryBrowseRow,
   HistoryDecade,
   HistoryYear,
   HistoryMark,
@@ -542,6 +544,18 @@ export function article(
   const dependencies = index.dependencies.get(ref) ?? []
   const stateEvents = index.polityEvents.get(ref) ?? []
   const themes = index.themesOf.get(ref) ?? []
+  const family = e.kind === 'person' ? index.family.get(ref) ?? [] : []
+  const rulingFamily =
+    e.kind === 'polity'
+      ? rulingFamilyTree(
+          [...new Set(rulers.map((r) => r.person))],
+          index.family,
+          (r) => {
+            const p = lookup(index.catalog, r)
+            return (p && lifespan(p)?.s) ?? Infinity
+          }
+        )
+      : []
 
   const span = lifespan(e)
   let meanwhile: string[] = []
@@ -578,11 +592,19 @@ export function article(
   meanwhile.forEach((r) => refs.add(r))
   contemporaries.forEach((r) => refs.add(r))
   for (const r of [...rulers.map((x) => x.person), ...successors, ...dependencies, ...stateEvents, ...themes]) refs.add(r)
+  family.forEach((k) => refs.add(k.person))
+  const walk = (n: FamilyNode): void => {
+    refs.add(n.person)
+    n.children.forEach(walk)
+  }
+  rulingFamily.forEach(walk)
   refs.delete(ref)
 
   const sourceOrder: string[] = []
   const seen = new Set<string>()
   collectSources(orderedFields(e), sourceOrder, seen)
+  // Ties stored on the relative's page cite from there; number them after the page's own.
+  collectSources(family.map((k) => k.cites), sourceOrder, seen)
   collectSources(interpretations, sourceOrder, seen)
   collectSources(
     media.map((m) => m.accuracy),
@@ -641,6 +663,8 @@ export function article(
     dependencies,
     events: stateEvents,
     themes,
+    family,
+    rulingFamily,
     furtherReading,
     // Filled by the service, which owns the lazily loaded borders.
     territory: []
@@ -759,14 +783,19 @@ function pageNames(index: HistoryIndex): Map<string, { ref: string; title: strin
 
 export function backlinks(
   index: HistoryIndex,
-  title: { mediaType: MediaType; source: string; externalId: string },
+  titles: Array<{ mediaType: MediaType; source: string; externalId: string }>,
   personal: PersonalLink[],
   cached: CachedLookup
 ): HistoryMediaBacklink[] {
   const out: HistoryMediaBacklink[] = []
-  const curated = index.catalog.media.get(mediaFileId(title))
-  for (const l of curated?.links ?? []) {
-    if (lookup(index.catalog, l.target)) out.push({ target: refInfo(index, l.target, cached), kind: l.kind, origin: 'curated' })
+  const seen = new Set<string>()
+  for (const title of titles) {
+    for (const l of index.catalog.media.get(mediaFileId(title))?.links ?? []) {
+      const k = `${l.target}|${l.kind}`
+      if (seen.has(k) || !lookup(index.catalog, l.target)) continue
+      seen.add(k)
+      out.push({ target: refInfo(index, l.target, cached), kind: l.kind, origin: 'curated' })
+    }
   }
   for (const l of personal) {
     if (lookup(index.catalog, l.ref)) {
@@ -855,6 +884,43 @@ export function mapPolities(index: HistoryIndex): HistoryMapPolity[] {
 }
 
 /** Every theme, with the span and size of its thread, for the themes index. */
+/**
+ * Every article page and every interpretation, for the Browse index. One
+ * row per entity, no quote text: the renderer filters and sorts in memory.
+ * Interpretations borrow the dates and regions of the first page they are about.
+ */
+export function browseRows(index: HistoryIndex, ctx: Pick<ViewContext, 'marks' | 'cached'>): HistoryBrowseRow[] {
+  const c = index.catalog
+  const rows: HistoryBrowseRow[] = []
+  const row = (e: HistoryEntity, regions: RegionKey[], types: string[], s: number | null, about: string[] = []): void => {
+    const ref = refOf(e.kind, e.id)
+    const mark = ctx.marks.get(ref)
+    rows.push({
+      info: refInfo(index, ref, ctx.cached),
+      s,
+      regions,
+      types,
+      prominence: 'prominence' in e ? e.prominence : null,
+      read: !!mark?.read,
+      favorite: !!mark?.favorite,
+      about: about.map((r) => refInfo(index, r, ctx.cached))
+    })
+  }
+  const start = (e: HistoryEntity): number | null => lifespan(e)?.s ?? null
+  for (const e of c.events.values()) row(e, e.regions, [e.type], start(e))
+  for (const e of c.people.values()) row(e, e.regions, [...e.roles], start(e))
+  for (const e of c.periods.values()) row(e, e.regions, [e.periodType], start(e))
+  for (const e of c.polities.values()) row(e, e.regions, [e.polityType], start(e))
+  for (const e of c.places.values()) row(e, e.regions, [e.placeType], null)
+  for (const e of c.themes.values()) row(e, e.regions, [], null)
+  for (const e of c.interpretations.values()) {
+    const subject = e.about.map((r) => lookup(c, r)).find((x): x is HistoryEntity => !!x)
+    const regions = subject && 'regions' in subject ? subject.regions : []
+    row(e, regions, [e.topic], subject ? start(subject) : null, e.about)
+  }
+  return rows
+}
+
 export function themeRows(index: HistoryIndex, cached: CachedLookup): HistoryThemeRow[] {
   return [...index.catalog.themes.values()]
     .map((t) => {

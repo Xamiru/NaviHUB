@@ -11,7 +11,10 @@ import type { Issue } from './validate'
 const ARTICLE_KINDS = new Set(['event', 'person', 'period', 'polity', 'theme'])
 
 /** A first quote that points back at text the reader has not seen. */
-const DANGLING = /^(He|She|His|Her|It|Its|They|Their|This|These|Those|However|Nonetheless|But|And|Yet|Also|Thus|Then|Meanwhile|In that|In this|At this|The latter|The former|In the meantime|The following|Not only)\b/
+const DANGLING_START = /^(He|She|His|Her|It|Its|They|Their|This|These|Those|However|Nonetheless|But|And|Yet|Also|Thus|Then|Meanwhile|In that|In this|At this|The latter|The former|In the meantime|The following|Not only)\b/
+/** "It was during the struggle against Baydu that Ghazan converted": a cleft that names its subject is no dangling "It". */
+const CLEFT = /^It (was|is) (in|during|at|on|after|before|with|under|from|not until|only)\b[^.;]{0,140}? that \p{Lu}/u
+const DANGLING = { test: (text: string): boolean => DANGLING_START.test(text) && !CLEFT.test(text) }
 /** "1826 Second war with Russia; ...": a chronology line, not a description. */
 const CHRONOLOGY = /^\d{3,4}\s/
 /** A quote that ends inside a bibliography parenthesis. */

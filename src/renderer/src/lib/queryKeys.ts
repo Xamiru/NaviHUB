@@ -211,7 +211,8 @@ export const qk = {
     all: ['themes'] as const,
     list: (filter: ThemeSongFilter) => ['themes', 'list', filter] as const,
     counts: ['themes', 'counts'] as const,
-    favorite: (themeId: number) => ['themes', 'favorite', themeId] as const
+    favorite: (themeId: number) => ['themes', 'favorite', themeId] as const,
+    videos: (themeId: number) => ['themes', 'videos', themeId] as const
   },
   torrents: {
     // Jackett searches only — results are ephemeral, nothing invalidates this
@@ -388,6 +389,7 @@ export const qk = {
     mapPins: ['history', 'mapPins'] as const,
     mapPolities: ['history', 'mapPolities'] as const,
     themes: ['history', 'themes'] as const,
+    browse: ['history', 'browse'] as const,
     onThisDay: (monthDay: string) => ['history', 'onThisDay', monthDay] as const,
     archiveJobs: ['history', 'archiveJobs'] as const,
     search: (q: string) => ['history', 'search', q] as const

@@ -346,6 +346,7 @@ function seriesStatus(): KindleDeviceSeries[] {
         readSeconds: records.reduce((n, r) => n + r.days.reduce((m, d) => m + d.seconds, 0), 0),
         mediaId: link?.mediaId ?? null,
         mediaTitle: link?.mediaTitle ?? null,
+        mediaCover: link?.mediaCover ?? null,
         suggestions: link ? [] : (current!.seriesSuggestions.get(key) ?? [])
       }
     })
@@ -376,6 +377,7 @@ export function status(): KindleStatus {
       readSeconds: b.days.reduce((n, d) => n + d.seconds, 0),
       mediaId: link?.mediaId ?? null,
       mediaTitle: link?.mediaTitle ?? null,
+      mediaCover: link?.mediaCover ?? null,
       link: link?.origin ?? null,
       suggestions: link || !b.md5 ? [] : (current!.suggestions.get(b.md5) ?? [])
     }

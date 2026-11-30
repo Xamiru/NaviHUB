@@ -8,7 +8,7 @@
 import lock from '@shared/history/content/ids.lock.json'
 import { mediaFileId, refOf } from '@shared/history/schema'
 import * as repo from '../repos/historyRepo'
-import { libraryItem } from './library'
+import { historyTitleKeys, libraryItem } from './library'
 
 let mediaRefs: Set<string> | null = null
 
@@ -17,6 +17,5 @@ export function mayHaveBacklinks(mediaId: number): boolean {
   if (!item) return false
   if (repo.personalLinksForMedia(mediaId).length > 0) return true
   mediaRefs ??= new Set((lock as { ids: string[] }).ids.filter((id) => id.startsWith('media:')))
-  const title = { mediaType: item.mediaType, source: item.source ?? '', externalId: item.externalId ?? '' }
-  return mediaRefs.has(refOf('media', mediaFileId(title)))
+  return historyTitleKeys(item).some((title) => mediaRefs!.has(refOf('media', mediaFileId(title))))
 }

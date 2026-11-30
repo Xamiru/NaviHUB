@@ -81,6 +81,9 @@ import * as openlibrary from './openlibrary'
 import * as hardcover from './hardcover'
 import * as bookEditions from './bookEditions'
 import * as themes from './themes'
+import * as themeVideos from './themeVideos'
+import * as themeVideoRepo from './repos/themeVideoRepo'
+import { deleteSavedVideoFiles } from './themeVideoFiles'
 import * as pictures from './pictures'
 import * as pictureLibrary from './pictureLibrary'
 import * as storageMove from './storageMove'
@@ -174,6 +177,16 @@ const loadHistoryMap = (): Promise<typeof import('./history/historyMap')> => imp
 
 // Each channel name mirrors the NaviApi surface in src/shared/api.ts.
 // Handlers are thin: validate nothing exotic, delegate to a repo, return data.
+// Deleting a title. Its image rows cascade, but their copies in the
+// desktop-slideshow folder do not (Windows would keep showing wallpapers for a
+// deleted title), and neither do saved theme video files.
+function removeMedia(id: number): void {
+  pictures.forgetSlideshowForMedia(id)
+  const savedVideos = themeVideoRepo.savedFilesForMedia(id)
+  mediaRepo.remove(id)
+  void deleteSavedVideoFiles(savedVideos)
+}
+
 export function registerIpc(): void {
   timeIpcHandlers(ipcMain)
 
@@ -273,12 +286,7 @@ export function registerIpc(): void {
   ipcMain.handle('media:create', (_e, input) => mediaRepo.create(input))
   ipcMain.handle('media:update', (_e, id, input) => mediaRepo.update(id, input))
   ipcMain.handle('media:logProgress', (_e, id) => checklistRepo.logProgress(id, todayLocal()))
-  ipcMain.handle('media:remove', (_e, id) => {
-    // The image rows cascade, but their copies in the desktop-slideshow folder
-    // do not — Windows would keep showing wallpapers for a deleted title.
-    pictures.forgetSlideshowForMedia(id)
-    return mediaRepo.remove(id)
-  })
+  ipcMain.handle('media:remove', (_e, id) => removeMedia(id))
   ipcMain.handle('media:removeCharacter', (_e, mediaId, characterId) =>
     linkRepo.removeMediaCharacter(mediaId, characterId)
   )
@@ -1041,10 +1049,7 @@ export function registerIpc(): void {
     // Same removal as media:remove, per title the last run created and nobody
     // has tracked since.
     const { removable, kept } = bulkImport.takeUndoable()
-    for (const id of removable) {
-      pictures.forgetSlideshowForMedia(id)
-      mediaRepo.remove(id)
-    }
+    for (const id of removable) removeMedia(id)
     return { removed: removable.length, kept }
   })
 
@@ -1058,6 +1063,10 @@ export function registerIpc(): void {
   ipcMain.handle('themes:setFavorite', (_e, themeId, favorite) =>
     themeRepo.setFavorite(themeId, favorite)
   )
+  ipcMain.handle('themes:videos', (_e, themeId) => themeVideos.list(themeId))
+  ipcMain.handle('themes:fetchVideos', (_e, themeId) => themeVideos.fetchForTheme(themeId))
+  ipcMain.handle('themes:saveVideo', (_e, videoId) => themeVideos.save(videoId))
+  ipcMain.handle('themes:removeSavedVideo', (_e, videoId) => themeVideos.removeSaved(videoId))
 
   // ---- pictures (wallpapers + fan art) ----
   ipcMain.handle('pictures:list', (_e, mediaId, kind) => pictures.listImages(mediaId, kind))
@@ -1138,6 +1147,7 @@ export function registerIpc(): void {
   ipcMain.handle('history:mapPins', async () => (await loadHistory()).mapPins())
   ipcMain.handle('history:mapPolities', async () => (await loadHistory()).mapPolities())
   ipcMain.handle('history:themes', async () => (await loadHistory()).themes())
+  ipcMain.handle('history:browse', async () => (await loadHistory()).browse())
   ipcMain.handle('history:onThisDay', async (_e, month: number, day: number) => (await loadHistory()).onThisDay(month, day))
   ipcMain.handle('history:decade', async (_e, start: number) => (await loadHistory()).decade(start))
   ipcMain.handle('history:quizDeal', async (_e, request: HistoryQuizRequest) => (await loadHistory()).quizDeal(request))

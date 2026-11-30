@@ -128,9 +128,12 @@ async function main() {
     `Copying ${MEDIA_DIR} -> ${outMedia} (skipping music-covers and ${posterFiles.size} non-free wrestling posters)...`
   )
   const musicCovers = path.join(MEDIA_DIR, 'music-covers')
+  // Saved theme videos sit here when audio.dir is unset; a bundle never carries
+  // them (sanitizeSql nulls their paths), and they run to tens of MB each.
+  const themeVideos = path.join(MEDIA_DIR, 'theme-videos')
   fs.cpSync(MEDIA_DIR, outMedia, {
     recursive: true,
-    filter: (p) => !p.startsWith(musicCovers) && !posterFiles.has(p)
+    filter: (p) => !p.startsWith(musicCovers) && !p.startsWith(themeVideos) && !posterFiles.has(p)
   })
 
   /* ---- 4. theme-song audio ---- */

@@ -19,6 +19,7 @@ import {
   HISTORY_SCHEMA_VERSION,
   HOLDER_KINDS,
   INTERPRETATION_TOPICS,
+  KIN_RELATIONS,
   LICENSES,
   MAX_SLUG,
   MEDIA_LINK_KINDS,
@@ -411,6 +412,12 @@ class Checker {
           this.dateClaim(o.start, `offices[${i}].start`)
           this.dateClaim(o.end, `offices[${i}].end`)
           this.cites(o.cites, `offices[${i}]`, true)
+        })
+        e.family?.forEach((k, i) => {
+          if (!has(KIN_RELATIONS, k.rel)) this.err('bad-enum', `family[${i}]: unknown relation "${k.rel}"`)
+          this.target(k.person, ['person'], `family[${i}].person`)
+          if (k.person === refOf('person', e.id)) this.err('self-ref', `family[${i}]: a person is not their own relative`)
+          this.cites(k.cites, `family[${i}]`, true)
         })
         this.image(e.portrait, 'portrait')
         if (this.sections(e.sections, 'sections', quotes) === 0) this.warn('no-quotes', 'the person has no quotes yet')

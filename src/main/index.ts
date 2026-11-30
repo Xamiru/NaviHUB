@@ -43,6 +43,7 @@ import { startFileSink, stopFileSink } from './logFile'
 import { settleAllOnQuit as settleAllTasksOnQuit } from './tasks'
 import { cancelActiveFootballSync } from './football/sync'
 import { cancelHistoryJobs } from './history/historyJobs'
+import { cancelThemeVideoSaves } from './themeVideos'
 import { cancelModJobs } from './mods'
 import { cancelKindleJobs } from './kindle/kindle'
 import { cancelRomScan } from './romScan'
@@ -370,6 +371,8 @@ app.on('before-quit', () => {
   // History archive copies and downloads write under a .partial name; abort
   // them so no half-copied file is left in the History folder.
   cancelHistoryJobs()
+  // A theme video save streams to a .part file and records its row last.
+  cancelThemeVideoSaves()
   // A mod install copies into a "<name>.navihub-partial" folder and records
   // its ledger only after the rename; abort it and remove the partial files
   // before the database closes.

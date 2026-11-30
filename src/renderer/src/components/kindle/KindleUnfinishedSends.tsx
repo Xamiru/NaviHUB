@@ -5,6 +5,7 @@ import { confirmDialog } from '../../lib/confirm'
 import { bytes } from '../../lib/kindle'
 import { qk } from '../../lib/queryKeys'
 import { toast } from '../../lib/toast'
+import KindlePanel from './KindlePanel'
 
 const RESULT = {
   complete: 'was complete after all, and is now recorded as sent',
@@ -60,16 +61,15 @@ export default function KindleUnfinishedSends() {
   }
 
   return (
-    <section className="mb-6" aria-label="Unfinished sends">
-      <h2 className="label mb-1">Unfinished sends ({rows.length})</h2>
+    <KindlePanel title="Unfinished sends" aside={rows.length}>
       <p className="mb-2 text-xs text-gray-400">
         These copies were cut off, so a partial book may be on the Kindle. With the Kindle connected, Check and
         clean up compares the file with the original and removes it only if it is incomplete.
       </p>
-      <ul className="divide-y divide-line-subtle">
+      <ul className="space-y-2">
         {rows.map((r) => (
-          <li key={r.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-            <span className="min-w-0 flex-1">
+          <li key={r.id} className="rounded border border-signal-caution/40 px-3 py-2 text-sm">
+            <span className="block min-w-0">
               <span className="block">{r.title}</span>
               <span className="block break-all text-xs text-gray-400">
                 {r.devicePath} · {bytes(r.bytes)} · {new Date(`${r.createdAt}Z`).toLocaleString()}
@@ -77,7 +77,7 @@ export default function KindleUnfinishedSends() {
             </span>
             <button
               type="button"
-              className="btn-ghost text-xs"
+              className="btn-ghost mt-1 text-xs"
               disabled={busy != null}
               onClick={() => void resolve(r.id, r.devicePath)}
             >
@@ -86,6 +86,6 @@ export default function KindleUnfinishedSends() {
           </li>
         ))}
       </ul>
-    </section>
+    </KindlePanel>
   )
 }

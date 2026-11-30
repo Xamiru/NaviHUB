@@ -289,6 +289,8 @@ export function runMigrations(sqlite: Database.Database): string[] {
   // Theme songs got a personal "favorite" flag with the /anime/songs page;
   // every DB that already imported themes predates it.
   ensureColumn(sqlite, 'theme_song', 'favorite', 'favorite INTEGER NOT NULL DEFAULT 0')
+  // A build of 2026-11-25 created theme_video without it.
+  ensureColumn(sqlite, 'theme_video', 'audio_url', 'audio_url TEXT')
   // Per-board target override arrived one build after the checklist itself.
   ensureColumn(sqlite, 'checklist_task', 'target', 'target INTEGER')
   // Checklist revamp (2026-10): weekday schedules, soft-deleted board rows
@@ -374,6 +376,10 @@ export function runMigrations(sqlite: Database.Database): string[] {
   // kindle_send (2026-11-17) gained its device column the same day; a library
   // that opened the first shape gets it here.
   ensureColumn(sqlite, 'kindle_send', 'device', 'device TEXT')
+  // 2026-11-29: tag strength and group, so a title's strongest tags lead its
+  // detail page. Existing links stay NULL until the title is refreshed.
+  ensureColumn(sqlite, 'media_tag', 'weight', 'weight REAL')
+  ensureColumn(sqlite, 'media_tag', 'tag_group', 'tag_group TEXT')
   dropNotNull(
     sqlite,
     'wrestling_match',

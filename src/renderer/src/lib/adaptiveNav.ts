@@ -295,6 +295,7 @@ export function archiveContextForPath(pathname: string): ArchiveContext {
       descriptor: 'World chronicle',
       items: [
         { to: '/history', label: 'Timeline' },
+        { to: '/history/browse', label: 'Browse' },
         { to: '/history/map', label: 'Map' },
         { to: '/history/themes', label: 'Themes' },
         { to: '/history/quiz', label: 'Quiz' },

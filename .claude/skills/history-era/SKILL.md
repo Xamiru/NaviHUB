@@ -253,6 +253,12 @@ with `usedBy` and citations.
 - **Rulers come from people**: tag each relevant `Office` with `polity: 'polity:<slug>'` (with its
   dated start and end); never list rulers on the state. Events name the states involved in
   `polities`, and a side that is a state gets `polity`.
+- **Family ties** (2026-11-20): a person's `family` lists `{ person, rel, cites }` with `rel` one of
+  `parent`, `child`, `spouse`, `sibling` (`KIN_RELATIONS`), each cited to a sentence that states the
+  tie. Store a tie once, on either page; the reverse is derived. Record them for rulers above all:
+  a state page draws its ruling family as a tree from the parent-child ties among its office
+  holders (and the parents of holders), so a dynasty without ties shows no tree. Never infer a
+  tie from a shared name or a succession.
 - **A theme** (`defineTheme`, folder `themes/`) is a thread across decades: framing sections and an
   ordered `thread` of events, people, states and periods, each optionally with a quote saying why
   it belongs and a dated claim. Themes are written after their entries exist.
@@ -282,10 +288,14 @@ palestinian, european, american, other). These works are **listed, never quoted*
 
 ## 4. Media and archive
 
-- **Media links** (`content/media/<source>-<type>-<id>.ts`, `defineMedia`): use the importer's ids
-  (`tmdb` movie/tv, `anilist`, `vndb`, `igdb`/`steam`, `openlibrary`) so the link resolves in the
-  user's library. Link kind, optional `portrayals` (person + credited character name), and
-  `accuracy` quotes from historians or critics on what the title changed.
+- **Media links** (`content/media/<source>-<type>-<id>.ts`, `defineMedia`): use the ids the
+  library stores so the link resolves: `tmdb` for movies and TV, `anilist` for anime and manga,
+  `vndb` for visual novels (the bare number), and **`wikidata` (the item, `Q…`) for games and
+  books**, whose library rows come from several importers but all carry the item in
+  `media_external_link` (2026-11-20). Not only films: anime, manga, games, visual novels and
+  books set during an event or about a person belong here too. Link kind, optional `portrayals`
+  (person + credited character name), and `accuracy` quotes from historians or critics on what
+  the title changed.
 - **Archive suggestions** (`archive` on events and people): public-domain or openly licensed
   recordings, footage, photos and documents from institutional archives (Internet Archive, Library
   of Congress, national archives, Commons). Direct https file URL, landing page, holding
@@ -300,8 +310,9 @@ palestinian, european, american, other). These works are **listed, never quoted*
   through the Commons API (`prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1280`), store the
   1280 px thumbnail URL without its query string, and pace the requests (Commons answers bursts
   with 429). Set `title` only to the archive's own caption, copied verbatim; otherwise omit it.
-- Verify every media link's id with `tools/films.py movie|tv <tmdb id>` (Wikidata's TMDB-id
-  properties). **Never fetch themoviedb.org**: its robots.txt closes the site to Claude agents. So
+- Verify every media link's id with `tools/films.py movie|tv|anime|manga|vn|game|book <id>`
+  (Wikidata's TMDB, AniList and VNDB properties, or the item itself for games and books); it
+  prints the key to use and what the item is an instance of. **Never fetch themoviedb.org**: its robots.txt closes the site to Claude agents. So
   no `posterUrl` and no portrayal `characterName` from it; a portrayal is just the person ref.
 - Give a holder a `discipline` only when a source states it.
 

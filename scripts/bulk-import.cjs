@@ -144,6 +144,14 @@ const creditColumns = db.prepare('PRAGMA table_info(credit)').all()
 if (!creditColumns.some((column) => column.name === 'role_note')) {
   db.exec('ALTER TABLE credit ADD COLUMN role_note TEXT')
 }
+// And the tag link's strength (2026-11-29), written by alLinkTags below.
+const mediaTagColumns = db.prepare('PRAGMA table_info(media_tag)').all()
+if (!mediaTagColumns.some((column) => column.name === 'weight')) {
+  db.exec('ALTER TABLE media_tag ADD COLUMN weight REAL')
+}
+if (!mediaTagColumns.some((column) => column.name === 'tag_group')) {
+  db.exec('ALTER TABLE media_tag ADD COLUMN tag_group TEXT')
+}
 
 /* ----------------------------- utilities ----------------------------- */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -669,7 +677,11 @@ function alLinkTags(mediaId, tags) {
     const name = typeof t?.name === 'string' ? t.name.trim() : ''
     if (!name || !(t.rank >= 60) || t.isMediaSpoiler || t.isGeneralSpoiler || t.isAdult) continue
     db.prepare("INSERT OR IGNORE INTO tag (name, category) VALUES (?, 'anilist')").run(name)
-    db.prepare('INSERT OR IGNORE INTO media_tag (media_id, tag_id) SELECT ?, id FROM tag WHERE name=?').run(mediaId, name)
+    // The rank is the link's strength, as anilist.ts stores it.
+    db.prepare(
+      `INSERT INTO media_tag (media_id, tag_id, weight) SELECT ?, id, ? FROM tag WHERE name=?
+       ON CONFLICT(media_id, tag_id) DO UPDATE SET weight=excluded.weight`
+    ).run(mediaId, Math.round(Math.min(1, t.rank / 100) * 1000) / 1000, name)
   }
 }
 async function alUpsertCharacter(node, charSource = AL_SOURCE) {
@@ -1830,44 +1842,77 @@ async function cmdRawgTop(flags) {
 /* =====================================================================
  * ANIMETHEMES  (anime OP/ED songs) — ports src/main/themes.ts
  * ===================================================================== */
-const AT_BASE = 'https://api.animethemes.moe'
+const AT_URL = 'https://rs.animethemes.moe/graphql'
 const AT_UA = 'NaviHUB/0.1 (personal media tracker)'
 const AT_SOURCE = 'animethemes'
+const AT_QUERY = `query ($site: ResourceSite!, $id: [Int!]) {
+  filterAnimeByExternalSite(site: $site, id: $id) {
+    id
+    resourcesV2 { site externalId }
+    themes {
+      id slug type sequence
+      song {
+        title { romaji native }
+        staff { role artist { id name { main } imagesV2 { facet link } } }
+      }
+      entries {
+        version episodes spoiler nsfw
+        videos {
+          nodes {
+            id link resolution nc subbed lyrics uncen overlap source size
+            audio { link }
+          }
+        }
+      }
+    }
+  }
+}`
 
-async function atGet(pathAndQuery, attempt = 0) {
-  const res = await fetch(`${AT_BASE}${pathAndQuery}`, {
-    headers: { Accept: 'application/json', 'User-Agent': AT_UA }
+// The raw AnimeThemes entries one external site's id maps to (site is 'ANILIST'
+// or 'MAL'); none means no mapping. GraphQL reports errors with HTTP 200 and the
+// import deletes what is missing, so a malformed answer throws.
+let atNextSlot = 0
+async function atLookupAnime(site, externalId, attempt = 0) {
+  // 90 requests a minute; a title can need two (AniList id, then MAL id).
+  const wait = atNextSlot - Date.now()
+  atNextSlot = Math.max(Date.now(), atNextSlot) + 700
+  if (wait > 0) await sleep(wait)
+  const res = await fetch(AT_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': AT_UA },
+    body: JSON.stringify({ query: AT_QUERY, variables: { site, id: [externalId] } })
   })
   if (res.status === 429) {
     const retry = Number(res.headers.get('retry-after')) || 5
     await sleep((retry + 1) * 1000)
-    return atGet(pathAndQuery, attempt)
+    return atLookupAnime(site, externalId, attempt)
   }
   if (!res.ok) {
     if (attempt < 3) {
       await sleep(1500)
-      return atGet(pathAndQuery, attempt + 1)
+      return atLookupAnime(site, externalId, attempt + 1)
     }
     throw new Error(`AnimeThemes request failed (${res.status})`)
   }
-  return res.json()
-}
-
-function atArtistImage(artist) {
-  const imgs = artist?.images ?? []
-  const large = imgs.find((i) => /large/i.test(i.facet ?? ''))
-  return (large ?? imgs[0])?.link ?? null
-}
-
-// One external-site resource mapping -> AnimeThemes slug (null if that site has
-// no mapping for the id). site is AnimeThemes' name: 'AniList' | 'MyAnimeList'.
-async function atResolveSlug(site, externalId) {
-  const resData = await atGet(`/resource?filter[site]=${site}&filter[external_id]=${externalId}&include=anime`)
-  return resData?.resources?.[0]?.anime?.[0]?.slug ?? null
+  const json = await res.json()
+  if (json?.errors?.length) {
+    throw new Error(`AnimeThemes request failed: ${json.errors[0]?.message ?? 'unknown error'}`)
+  }
+  const anime = json?.data?.filterAnimeByExternalSite
+  const wellFormed = (t) =>
+    typeof t?.id === 'number' && typeof t.type === 'string' && typeof t.slug === 'string'
+  if (
+    !Array.isArray(anime) ||
+    !anime.every((a) => typeof a?.id === 'number' && Array.isArray(a.themes) && a.themes.every(wellFormed))
+  ) {
+    throw new Error('AnimeThemes returned an unexpected response')
+  }
+  return anime
 }
 
 // AniList exposes each anime's MyAnimeList id as idMal — the fallback key for
-// AnimeThemes entries mapped by MAL but not AniList. Reuses alGql; null on miss.
+// AnimeThemes entries mapped by MAL but not AniList. Reuses alGql; null on miss
+// (the caller then skips the title without touching its saved songs).
 async function alFetchMalId(anilistId) {
   try {
     const data = await alGql('query ($id: Int) { Media(id: $id, type: ANIME) { idMal } }', { id: anilistId })
@@ -1878,33 +1923,80 @@ async function alFetchMalId(anilistId) {
   }
 }
 
-async function atFetchThemes(anilistId) {
-  let slug = await atResolveSlug('AniList', anilistId)
-  if (!slug) {
-    const malId = await alFetchMalId(anilistId)
-    if (malId) slug = await atResolveSlug('MyAnimeList', malId)
+// at-normalize: start (kept equal to normalizeThemes in src/main/themes.ts by
+// tests/themeImport.test.ts)
+function atArtistImage(artist) {
+  const imgs = artist?.imagesV2 ?? []
+  const large = imgs.find((i) => /large/i.test(i.facet ?? ''))
+  return (large ?? imgs[0])?.link ?? null
+}
+
+function atThemeAudioUrl(theme) {
+  const entries = theme.entries ?? []
+  const ordered = [...entries.filter((e) => !e.spoiler), ...entries.filter((e) => e.spoiler)]
+  for (const entry of ordered) {
+    for (const video of entry.videos?.nodes ?? []) {
+      if (video?.audio?.link) return video.audio.link
+    }
   }
-  if (!slug) return null // not catalogued under either id
-  const inc = encodeURIComponent('animethemes.song.artists.images,animethemes.animethemeentries.videos.audio')
-  const data = await atGet(`/anime/${slug}?include=${inc}`)
-  const themes = data?.anime?.animethemes ?? []
-  return themes.map((t) => {
-    const entries = t.animethemeentries ?? []
-    const entry = entries.find((e) => !e.spoiler) ?? entries[0]
-    return {
+  return null
+}
+
+function atThemeArtists(theme) {
+  const byId = new Map()
+  for (const s of theme.song?.staff ?? []) {
+    if (!/^perform/i.test(s.role ?? '') || !s.artist) continue
+    const externalId = String(s.artist.id)
+    if (byId.has(externalId)) continue
+    byId.set(externalId, {
+      externalId,
+      name: s.artist.name?.main ?? 'Unknown',
+      imageUrl: atArtistImage(s.artist)
+    })
+  }
+  return [...byId.values()]
+}
+
+function atNormalizeThemes(anime) {
+  const songs = (a) => a.themes.filter((t) => t.type === 'OP' || t.type === 'ED').length
+  return [...anime]
+    .sort((a, b) => songs(b) - songs(a) || Number(a.id) - Number(b.id))
+    .flatMap((a) => a.themes.map((t) => ({ t, edition: Number(a.id) })))
+    .map(({ t, edition }) => ({
       externalId: String(t.id),
+      edition,
       slug: t.slug ?? null,
       type: t.type ?? null,
       sequence: typeof t.sequence === 'number' ? t.sequence : null,
-      title: t.song?.title ?? null,
-      audioUrl: entry?.videos?.[0]?.audio?.link ?? null,
-      artists: (t.song?.artists ?? []).map((a) => ({
-        externalId: String(a.id),
-        name: a.name ?? 'Unknown',
-        imageUrl: atArtistImage(a)
-      }))
-    }
-  })
+      title: t.song?.title?.romaji ?? t.song?.title?.native ?? null,
+      audioUrl: atThemeAudioUrl(t),
+      artists: atThemeArtists(t)
+    }))
+}
+
+function atSelectThemes(themes, saved, heldElsewhere) {
+  const candidates = themes.filter(
+    (t) =>
+      !heldElsewhere.has(t.externalId) &&
+      (t.type === 'OP' || t.type === 'ED' || saved.has(t.externalId))
+  )
+  const key = (t) => JSON.stringify([t.slug, t.title])
+  const winner = new Map()
+  for (const t of candidates) {
+    if (saved.has(t.externalId) && !winner.has(key(t))) winner.set(key(t), t.edition)
+  }
+  for (const t of candidates) if (!winner.has(key(t))) winner.set(key(t), t.edition)
+  return candidates.filter((t) => winner.get(key(t)) === t.edition)
+}
+// at-normalize: end
+
+async function atFetchThemes(anilistId) {
+  let anime = await atLookupAnime('ANILIST', anilistId)
+  if (!anime.length) {
+    const malId = await alFetchMalId(anilistId)
+    if (malId) anime = await atLookupAnime('MAL', malId)
+  }
+  return anime.length ? atNormalizeThemes(anime) : null // null: not catalogued under either id
 }
 
 async function atUpsertArtist(artist) {
@@ -1932,8 +2024,29 @@ function themeFileBase(anime, slug, title) {
 
 // Ports importThemes(): replace this anime's themes + artist credits.
 async function atImportThemes(mediaId, anilistId, animeTitle, { withAudio }) {
-  const themes = await atFetchThemes(anilistId)
-  if (themes === null) return { songs: 0, artists: 0, audio: 0, catalogued: false }
+  const fetched = await atFetchThemes(anilistId)
+  if (fetched === null) return { songs: 0, artists: 0, audio: 0, catalogued: false }
+  // Mirrors chooseThemes in themes.ts. This script has no transaction, so a theme
+  // another title holds must be dropped BEFORE the delete below, or the unique
+  // key would fail with this title's songs already gone.
+  const saved = new Set(
+    db.prepare('SELECT external_id FROM theme_song WHERE media_id=? AND external_id IS NOT NULL').all(mediaId)
+      .map((r) => r.external_id)
+  )
+  const ids = fetched.map((t) => t.externalId)
+  const heldElsewhere = new Set(
+    ids.length
+      ? db
+          .prepare(
+            `SELECT external_id FROM theme_song WHERE external_source=? AND media_id<>? AND external_id IN (${ids.map(() => '?').join(',')})`
+          )
+          .all(AT_SOURCE, mediaId, ...ids)
+          .map((r) => r.external_id)
+      : []
+  )
+  const themes = atSelectThemes(fetched, saved, heldElsewhere)
+  // A listed anime with no songs keeps the ones already saved (themes.ts too).
+  if (!themes.length && saved.size) return { songs: 0, artists: 0, audio: 0, catalogued: true, kept: true }
 
   // Carry the Songs page's hearts across the clean replace (mirrors themes.ts).
   const favorited = new Set(
@@ -2026,6 +2139,7 @@ async function cmdAnimeThemes(flags) {
     try {
       const s = await atImportThemes(r.id, Number(r.external_id), r.title, { withAudio })
       if (!s.catalogued) { noHits++; console.log(`${tag} – ${r.title} — not on AnimeThemes`) }
+      else if (s.kept) console.log(`${tag} – ${r.title} — AnimeThemes lists no songs; saved songs kept`)
       else { ok++; totalSongs += s.songs; console.log(`${tag} ✓ ${r.title} — ${s.songs} songs, ${s.artists} artists${withAudio ? `, ${s.audio} audio` : ''}`) }
     } catch (err) {
       failures.push({ id: r.id, msg: err.message })
