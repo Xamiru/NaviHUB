@@ -1,9 +1,10 @@
 import { useEffect } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import { qk } from './queryKeys'
 import { toast } from './toast'
-import type { GameLaunchStatus } from '@shared/types'
+import { configFor } from './mediaConfig'
+import type { GameLaunchStatus, MediaType } from '@shared/types'
 
 // Poll for a tracked game/VN play session — the useOcrRun shape verbatim,
 // with a 1 s interval so the running chip's elapsed clock ticks.
@@ -20,6 +21,44 @@ export function fmtDurationSec(sec: number): string {
 // even if several Playtime tabs mount the hook (the MusicDownloadDialog
 // precedent).
 let lastSettled: string | null = null
+
+// After a session, one tracking check: a tracked game whose achievements are
+// not being saved gets ONE toast per reason, so a problem is found the first
+// time instead of after weeks of play. The delay lets the watcher's final
+// sweep (it runs as the game exits) land first, like the Achievements tab's
+// own grace window. Remembered per game in localStorage; a check that comes
+// back healthy clears it, so the same problem returning is reported again.
+const NUDGE_DELAY_MS = 20_000
+const nudgeKey = (mediaId: number): string => `achievements.nudge.${mediaId}`
+
+async function nudgeIfNotSaving(status: GameLaunchStatus, qc: QueryClient): Promise<void> {
+  try {
+    const health = await api.achievements.health(status.mediaId)
+    // An open Achievements tab shows this same verdict, not the pre-session one.
+    qc.setQueryData(qk.achievements.health(status.mediaId), health)
+    if (!health.provider) return
+    if (health.state !== 'cannot-record') {
+      try {
+        localStorage.removeItem(nudgeKey(status.mediaId))
+      } catch {
+        // storage unavailable: nothing to clear
+      }
+      return
+    }
+    try {
+      if (localStorage.getItem(nudgeKey(status.mediaId)) === health.reason) return
+      localStorage.setItem(nudgeKey(status.mediaId), health.reason)
+    } catch {
+      // storage unavailable: report anyway
+    }
+    toast(`${status.title}: ${health.headline}`, 'warning', {
+      label: 'Open tracking check',
+      route: `${configFor(status.mediaType as MediaType).basePath}/${status.mediaId}?tab=achievements`
+    })
+  } catch {
+    // The check is advice; a failure here must not add noise to a saved session.
+  }
+}
 
 export interface GameSessionHook {
   status: GameLaunchStatus | undefined | null
@@ -58,6 +97,8 @@ export function useGameSession(): GameSessionHook {
         delta > 0 ? `Session saved — ${dur} · +${delta} ${unit}` : `Session saved — ${dur}`,
         'success'
       )
+      const ended = status
+      setTimeout(() => void nudgeIfNotSaving(ended, qc), NUDGE_DELAY_MS)
     } else if (status.state === 'error' && status.message) {
       toast(status.message, 'error')
     }

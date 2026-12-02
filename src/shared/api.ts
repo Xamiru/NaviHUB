@@ -106,6 +106,7 @@ import type {
   ThemeSongEntry,
   ThemeSongFilter,
   ThemeVideo,
+  ThemeVideoJob,
   FranchiseArtStatus,
   ImageKind,
   ImageOverrideKind,
@@ -170,6 +171,7 @@ import type {
   AchievementEmuImport,
   GoldbergState,
   AchievementLaunchCheck,
+  AchievementHealth,
   AchievementListPayload,
   AchievementSetupResult,
   AchievementUnlockEvent,
@@ -749,7 +751,8 @@ export interface NaviApi {
     // unlocks both come from the user's RA account.
     list(mediaId: number): Promise<AchievementListPayload>
     // Steam app id guesses for the setup dialog; `exact` needs no confirming.
-    resolveSteam(mediaId: number): Promise<SteamAppCandidate[]>
+    // `localOnly` returns just the locally linked id and makes no request.
+    resolveSteam(mediaId: number, localOnly?: boolean): Promise<SteamAppCandidate[]>
     setupSteam(mediaId: number, appid: string): Promise<AchievementSetupResult>
     raConsoles(): Promise<{ id: string; name: string }[]>
     raSearch(query: string, consoleId: string): Promise<RaGameCandidate[]>
@@ -769,6 +772,11 @@ export interface NaviApi {
     swapNames(firstId: number, secondId: number): Promise<void>
     // null = nothing to warn about before launching this title.
     launchCheck(mediaId: number): Promise<AchievementLaunchCheck | null>
+    // The tracking check: a read-only look at the game folder and every save
+    // file, as one verdict with its fix (achievementHealth.ts).
+    health(mediaId: number): Promise<AchievementHealth>
+    // Opens the linked executable's folder in the system file manager.
+    openGameFolder(mediaId: number): Promise<void>
     // One-click achievement saving for a game already running Goldberg: writes
     // a complete steam_settings/achievements.json beside its DLL (never touching
     // the DLL), backing up the release's own list once.
@@ -1056,9 +1064,15 @@ export interface NaviApi {
     videos(themeId: number): Promise<ThemeVideo[]>
     // Ask AnimeThemes for them (songs saved before videos existed have none).
     fetchVideos(themeId: number): Promise<ThemeVideo[]>
-    // Keep one for offline use / delete the saved copy.
+    // Download: keep one for offline use (keeps a stream's bytes, no second fetch).
     saveVideo(videoId: number): Promise<ThemeVideo>
     removeSavedVideo(videoId: number): Promise<void>
+    // Stream: fetch one for the player without keeping it; it plays from
+    // navimg://themestream/<videoId> while it downloads.
+    streamVideo(videoId: number): Promise<ThemeVideoJob>
+    // Stop an unfinished stream nobody kept (its partial is deleted).
+    stopVideoStream(videoId: number): Promise<void>
+    videoJob(videoId: number): Promise<ThemeVideoJob>
   }
   pictures: {
     // Wallpapers + fan art per media item; files live under pictures.dir.

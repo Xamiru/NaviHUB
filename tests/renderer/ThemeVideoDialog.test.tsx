@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ThemeVideo } from '@shared/types'
+import type { ThemeVideo, ThemeVideoJob } from '@shared/types'
 import { api } from '@/lib/api'
 import ThemeVideoDialog from '@/components/ThemeVideoDialog'
 import { expectNoAxeViolations } from './accessibility'
@@ -11,7 +11,15 @@ import { expectNoAxeViolations } from './accessibility'
 const m = vi.hoisted(() => ({ toggle: vi.fn(), claim: vi.fn(), musicPlaying: true }))
 vi.mock('@/lib/api', () => ({
   api: {
-    themes: { videos: vi.fn(), fetchVideos: vi.fn(), saveVideo: vi.fn(), removeSavedVideo: vi.fn() }
+    themes: {
+      videos: vi.fn(),
+      fetchVideos: vi.fn(),
+      saveVideo: vi.fn(),
+      removeSavedVideo: vi.fn(),
+      streamVideo: vi.fn(),
+      stopVideoStream: vi.fn(),
+      videoJob: vi.fn()
+    }
   }
 }))
 vi.mock('@/lib/player', () => ({
@@ -53,79 +61,138 @@ beforeEach(() => {
   rows = [v(10), v(11, { creditless: true })]
   vi.mocked(api.themes.videos).mockImplementation(async () => rows)
   vi.mocked(api.themes.fetchVideos).mockResolvedValue([v(20)])
+  vi.mocked(api.themes.videoJob).mockResolvedValue(idle)
+  vi.mocked(api.themes.streamVideo).mockResolvedValue({ ...idle, state: 'fetching' })
+  vi.mocked(api.themes.stopVideoStream).mockResolvedValue(undefined)
 })
+const idle: ThemeVideoJob = { state: 'idle', written: 0, total: 0, keep: false, error: null }
+const stream = (id: number): string => `navimg://themestream/${id}`
 afterEach(() => vi.clearAllMocks())
 
 describe('ThemeVideoDialog', () => {
-  it('pauses the music, streams the credit-free version and releases the media keys', async () => {
+  it('fetches nothing and plays nothing on open, and leaves the music alone', async () => {
     const { unmount } = open()
     await screen.findByRole('combobox', { name: 'Version' })
     expect(screen.getByRole('dialog', { name: 'OP1 · Tank!' })).toBeTruthy()
-    expect(player().src).toBe('https://v.animethemes.moe/11.webm')
-    expect(m.toggle).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('video')).toBeNull()
+    expect(screen.getByText(/Nothing is fetched until you press Stream or Download/)).toBeTruthy()
     expect(api.themes.fetchVideos).not.toHaveBeenCalled()
-    await expectNoAxeViolations(screen.getByRole('dialog'), { preload: false }) // jsdom never finishes a media preload
+    expect(api.themes.streamVideo).not.toHaveBeenCalled()
+    expect(api.themes.saveVideo).not.toHaveBeenCalled()
+    expect(m.toggle).not.toHaveBeenCalled()
+    await expectNoAxeViolations(screen.getByRole('dialog'))
     unmount()
     expect(m.claim).toHaveBeenLastCalledWith(null)
   })
 
+  it('streams the credit-free version on Stream, and pauses the music when it plays', async () => {
+    const user = userEvent.setup()
+    open()
+    await user.click(await screen.findByRole('button', { name: 'Stream' }))
+    expect(api.themes.streamVideo).toHaveBeenCalledWith(11)
+    await waitFor(() => expect(player().src).toBe(stream(11)))
+    fireEvent.play(player())
+    expect(m.toggle).toHaveBeenCalledTimes(1)
+  })
+
   it('does not start paused music', async () => {
+    const user = userEvent.setup()
     m.musicPlaying = false
     open()
-    await screen.findByRole('combobox', { name: 'Version' })
+    await user.click(await screen.findByRole('button', { name: 'Stream' }))
+    await waitFor(() => expect(player()).toBeTruthy())
+    fireEvent.play(player())
     expect(m.toggle).not.toHaveBeenCalled()
   })
 
-  it('remembers the credits preference and switches version', async () => {
+  it('changes version without fetching, and stops the stream it leaves', async () => {
     const user = userEvent.setup()
     open()
-    await user.click(await screen.findByRole('checkbox', { name: 'Prefer credit-free' }))
-    expect(player().src).toContain('/10.webm')
+    await user.click(await screen.findByRole('button', { name: 'Stream' }))
+    await waitFor(() => expect(player().src).toBe(stream(11)))
+    await user.click(screen.getByRole('checkbox', { name: 'Prefer credit-free' }))
     expect(localStorage.getItem('themeVideo.creditless')).toBe('false')
+    expect(document.querySelector('video')).toBeNull()
+    expect(api.themes.stopVideoStream).toHaveBeenCalledWith(11)
     await user.selectOptions(screen.getByRole('combobox', { name: 'Version' }), '11')
-    expect(player().src).toContain('/11.webm')
+    expect(document.querySelector('video')).toBeNull()
+    expect(api.themes.streamVideo).toHaveBeenCalledTimes(1)
   })
 
-  it('looks the videos up when the song has none yet', async () => {
+  it('stops an unkept stream when the dialog closes', async () => {
+    const user = userEvent.setup()
+    const { unmount } = open()
+    await user.click(await screen.findByRole('button', { name: 'Stream' }))
+    await waitFor(() => expect(player()).toBeTruthy())
+    unmount()
+    expect(api.themes.stopVideoStream).toHaveBeenCalledWith(11)
+  })
+
+  it('looks the videos up only when asked', async () => {
+    const user = userEvent.setup()
     rows = []
     open()
-    await screen.findByRole('combobox', { name: 'Version' })
+    expect(await screen.findByText('No videos are known for this song yet.')).toBeTruthy()
+    expect(api.themes.fetchVideos).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Look up videos' }))
     expect(api.themes.fetchVideos).toHaveBeenCalledWith(1)
-    expect(player().src).toContain('/20.webm')
+    await screen.findByRole('combobox', { name: 'Version' })
+    expect(document.querySelector('video')).toBeNull()
   })
 
-  it('says when there is no video, and offers a retry when the lookup fails', async () => {
+  it('reports a lookup that fails', async () => {
     const user = userEvent.setup()
     rows = []
     vi.mocked(api.themes.fetchVideos).mockRejectedValueOnce(new Error('AnimeThemes request failed (503)'))
     open()
+    await user.click(await screen.findByRole('button', { name: 'Look up videos' }))
     expect(await screen.findByText(/503/)).toBeTruthy()
-    vi.mocked(api.themes.fetchVideos).mockResolvedValue([])
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByText('AnimeThemes has no video for this song.')).toBeTruthy()
   })
 
-  it('saves without restarting playback, then plays the copy next time', async () => {
+  it('keeps a stream on Download without restarting it, then plays the copy next time', async () => {
     const user = userEvent.setup()
     open()
-    await screen.findByRole('combobox', { name: 'Version' })
+    await user.click(await screen.findByRole('button', { name: 'Stream' }))
+    await waitFor(() => expect(player().src).toBe(stream(11)))
     const before = player()
     vi.mocked(api.themes.saveVideo).mockImplementation(async () => {
       rows = [rows[0], v(11, { creditless: true, filePath: 'audio/theme-videos/Tank [11].webm' })]
       return rows[1]
     })
-    await user.click(screen.getByRole('button', { name: 'Save for offline' }))
-    expect(await screen.findByText('Saved for offline.')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(await screen.findByText('Downloaded.')).toBeTruthy()
     expect(api.themes.saveVideo).toHaveBeenCalledWith(11)
     expect(player()).toBe(before)
-    expect(player().src).toContain('https://v.animethemes.moe/11.webm')
+    expect(player().src).toBe(stream(11))
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Version' }), '10')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Version' }), '11')
     expect(player().src).toBe('navimg://audio/theme-videos/Tank%20%5B11%5D.webm')
   })
 
-  it('lets go of the file before deleting the saved copy', async () => {
+  it('downloads without streaming, and has the copy ready without playing it', async () => {
+    const user = userEvent.setup()
+    open()
+    vi.mocked(api.themes.saveVideo).mockImplementation(async () => {
+      rows = [rows[0], v(11, { creditless: true, filePath: 'audio/theme-videos/a.webm' })]
+      return rows[1]
+    })
+    await user.click(await screen.findByRole('button', { name: 'Download' }))
+    await screen.findByText('Downloaded.')
+    expect(api.themes.streamVideo).not.toHaveBeenCalled()
+    await waitFor(() => expect(player().src).toBe('navimg://audio/theme-videos/a.webm'))
+    expect(player().autoplay).toBe(false)
+  })
+
+  it('plays a saved copy from disk on open', async () => {
+    rows = [v(11, { filePath: 'audio/theme-videos/a.webm' })]
+    open()
+    await screen.findByRole('button', { name: 'Remove saved copy' })
+    expect(player().src).toBe('navimg://audio/theme-videos/a.webm')
+    expect(api.themes.streamVideo).not.toHaveBeenCalled()
+  })
+
+  it('lets go of the file before deleting the saved copy, then waits for a press', async () => {
     const user = userEvent.setup()
     rows = [v(11, { filePath: 'audio/theme-videos/a.webm' })]
     open()
@@ -135,86 +202,50 @@ describe('ThemeVideoDialog', () => {
       rows = [v(11)]
     })
     await user.click(screen.getByRole('button', { name: 'Remove saved copy' }))
-    await screen.findByRole('button', { name: 'Save for offline' })
-    await waitFor(() => expect(player().src).toBe('https://v.animethemes.moe/11.webm'))
+    await screen.findByRole('button', { name: 'Download' })
+    expect(document.querySelector('video')).toBeNull()
+    expect(api.themes.streamVideo).not.toHaveBeenCalled()
   })
 
-  it('reports a stream that fails', async () => {
+  it('reports a stream that stops, and streams again only on a press', async () => {
     const user = userEvent.setup()
     open()
-    await screen.findByRole('combobox', { name: 'Version' })
+    await user.click(await screen.findByRole('button', { name: 'Stream' }))
+    await waitFor(() => expect(player()).toBeTruthy())
     fireEvent.error(player())
-    expect(screen.getByText(/could not be streamed/)).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(player()?.src).toContain('/11.webm'))
+    expect(await screen.findByText(/The stream stopped/)).toBeTruthy()
+    expect(document.querySelector('video')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Stream' }))
+    expect(api.themes.streamVideo).toHaveBeenCalledTimes(2)
   })
 
-  it('retries from the saved copy when one exists by then, at the remembered volume', async () => {
-    const user = userEvent.setup()
-    localStorage.setItem('video.playerPrefs', JSON.stringify({ volume: 0.2, muted: true }))
-    open()
-    await screen.findByRole('combobox', { name: 'Version' })
-    expect(player().volume).toBeCloseTo(0.2)
-    vi.mocked(api.themes.saveVideo).mockImplementation(async () => {
-      rows = [rows[0], v(11, { creditless: true, filePath: 'audio/theme-videos/a.webm' })]
-      return rows[1]
-    })
-    await user.click(screen.getByRole('button', { name: 'Save for offline' }))
-    await screen.findByText('Saved for offline.')
-    fireEvent.error(player())
-    // The stream failed, not the copy.
-    expect(screen.getByText(/could not be streamed/)).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(player().src).toBe('navimg://audio/theme-videos/a.webm'))
-    expect(player().volume).toBeCloseTo(0.2)
-    expect(player().muted).toBe(true)
-  })
-
-  it('streams after an unplayable saved copy is removed', async () => {
-    const user = userEvent.setup()
-    rows = [v(11, { filePath: 'audio/theme-videos/a.webm' })]
-    open()
-    await screen.findByRole('button', { name: 'Remove saved copy' })
-    fireEvent.error(player())
-    expect(await screen.findByText('The saved copy could not be played.')).toBeTruthy()
-    vi.mocked(api.themes.removeSavedVideo).mockImplementation(async () => {
-      rows = [v(11)]
-    })
-    await user.click(screen.getByRole('button', { name: 'Remove saved copy' }))
-    await waitFor(() => expect(player()?.src).toBe('https://v.animethemes.moe/11.webm'))
-  })
-
-  it('streams when a saved copy has gone missing, and reports one that is broken', async () => {
+  it('waits for a press when a saved copy has gone missing', async () => {
     rows = [v(11, { filePath: 'audio/theme-videos/a.webm' })]
     open()
     await screen.findByRole('button', { name: 'Remove saved copy' })
     // Deleted outside the app since the list was read: main now reports no copy.
     rows = [v(11)]
     fireEvent.error(player())
-    await waitFor(() => expect(player()?.src).toBe('https://v.animethemes.moe/11.webm'))
+    await screen.findByRole('button', { name: 'Stream' })
+    expect(document.querySelector('video')).toBeNull()
     expect(screen.queryByText(/could not be played/)).toBeNull()
+    expect(api.themes.streamVideo).not.toHaveBeenCalled()
   })
 
-  it('moves on to another version when the failing one left the list', async () => {
+  it('says so when the saved copy itself will not play, at the remembered volume', async () => {
+    localStorage.setItem('video.playerPrefs', JSON.stringify({ volume: 0.2, muted: true }))
     rows = [v(11, { filePath: 'audio/theme-videos/a.webm' })]
     open()
     await screen.findByRole('button', { name: 'Remove saved copy' })
-    rows = [v(12)]
-    fireEvent.error(player())
-    await waitFor(() => expect(player()?.src).toBe('https://v.animethemes.moe/12.webm'))
-    expect(screen.queryByText(/could not be played/)).toBeNull()
-  })
-
-  it('says so when the saved copy itself will not play', async () => {
-    rows = [v(11, { filePath: 'audio/theme-videos/a.webm' })]
-    open()
-    await screen.findByRole('button', { name: 'Remove saved copy' })
+    expect(player().volume).toBeCloseTo(0.2)
+    expect(player().muted).toBe(true)
     fireEvent.error(player())
     expect(await screen.findByText('The saved copy could not be played.')).toBeTruthy()
   })
 
   it('closes on Escape, but leaves fullscreen first', async () => {
     const user = userEvent.setup()
+    rows = [v(11, { filePath: 'audio/theme-videos/a.webm' })]
     open()
     await screen.findByRole('combobox', { name: 'Version' })
     const exit = vi.fn(async () => undefined)

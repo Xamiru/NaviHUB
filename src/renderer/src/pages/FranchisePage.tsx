@@ -72,18 +72,12 @@ function FranchiseView({ cfg }: { cfg: FranchiseCfg }) {
     [cfg, matched]
   )
 
-  // ---- curated art cache: fire once, poll while running, then re-fetch ----
-  const { data: artMap = {} } = useQuery({
+  // ---- curated art cache: downloaded only when the user presses the button ----
+  const { data: artMap } = useQuery({
     queryKey: qk.franchise.artMap(cfg.id),
     queryFn: () => api.franchise.artMap(cfg.id)
   })
   const [caching, setCaching] = useState(false)
-  const ensuredRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (ensuredRef.current === cfg.id) return
-    ensuredRef.current = cfg.id
-    api.franchise.ensureArt(cfg.id).then((r) => setCaching(r.started))
-  }, [cfg.id])
   const { data: artStatus } = useQuery({
     queryKey: qk.franchise.artStatus,
     queryFn: () => api.franchise.artStatus(),
@@ -96,10 +90,25 @@ function FranchiseView({ cfg }: { cfg: FranchiseCfg }) {
       qc.invalidateQueries({ queryKey: qk.franchise.artMap(cfg.id) })
     }
   }, [caching, artStatus, qc, cfg.id])
-  // Cached local file when available, the remote URL until then.
-  const art = (url: string): string => {
-    const cached = artMap[url]
-    return (cached && mediaUrl(cached)) || url
+  // The map is a local read; some null entry means art that is not cached yet.
+  const artMissing = !!artMap && Object.values(artMap).some((path) => !path)
+  async function downloadArt(): Promise<void> {
+    await api.franchise.ensureArt(cfg.id)
+    // Read the status fresh before following it: a cached "not running" from an
+    // earlier batch would end this one at once. A batch already running (the
+    // other franchise page's) is followed the same way.
+    await qc.fetchQuery({
+      queryKey: qk.franchise.artStatus,
+      queryFn: () => api.franchise.artStatus(),
+      staleTime: 0
+    })
+    setCaching(true)
+  }
+  // Cached local file only: a remote URL is never rendered before the user
+  // has pressed Download artwork.
+  const art = (url: string): string | null => {
+    const cached = artMap?.[url]
+    return (cached && mediaUrl(cached)) || null
   }
 
   // ---- page background: the user's file (settings row) beats the curated hero ----
@@ -275,6 +284,11 @@ function FranchiseView({ cfg }: { cfg: FranchiseCfg }) {
             <span className="chip text-gray-400">
               Caching art {artStatus.done}/{artStatus.total}
             </span>
+          )}
+          {artMissing && !caching && (
+            <button className="chip" onClick={() => void downloadArt()}>
+              Download artwork
+            </button>
           )}
         </div>
 
@@ -608,21 +622,26 @@ function CharacterCard({
 }: {
   cfg: FranchiseCfg
   character: FranchiseCfg['characters'][number]
-  art: (url: string) => string
+  art: (url: string) => string | null
 }) {
   const [open, setOpen] = useState(false)
+  const portrait = art(character.portraitUrl)
   const games = character.appearsIn
     .map((id) => cfg.entries.find((e) => e.id === id))
     .filter((e): e is FranchiseEntry => !!e)
   return (
     <div className="card flex gap-3 p-3">
-      <img
-        src={art(character.portraitUrl)}
-        alt={character.name}
-        className="h-24 w-16 shrink-0 rounded-md bg-base-700 object-cover object-top"
-        loading="lazy"
-        draggable={false}
-      />
+      {portrait ? (
+        <img
+          src={portrait}
+          alt={character.name}
+          className="h-24 w-16 shrink-0 rounded-md bg-base-700 object-cover object-top"
+          loading="lazy"
+          draggable={false}
+        />
+      ) : (
+        <div className="h-24 w-16 shrink-0 rounded-md bg-base-700" role="img" aria-label={character.name} />
+      )}
       <div className="min-w-0 flex-1">
         <p className="truncate font-semibold" title={character.name}>
           {character.name}

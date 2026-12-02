@@ -388,6 +388,14 @@ describe('Steam app id resolution', () => {
     )
   })
 
+  it('local-only resolution returns the linked app id and makes no request', async () => {
+    await expect(achievements.resolveSteamCandidates(addGame(), true)).resolves.toEqual([
+      { appid: '440', name: 'Team Fortress 2', coverUrl: null, exact: true }
+    ])
+    await expect(achievements.resolveSteamCandidates(addGame('rawg', '123'), true)).resolves.toEqual([])
+    expect(fetched).toEqual([])
+  })
+
   it('refuses a media id that does not exist', async () => {
     await expect(achievements.resolveSteamCandidates(999)).rejects.toThrow(/not found/i)
   })

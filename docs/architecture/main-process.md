@@ -20,7 +20,7 @@ The ordered list itself stays in `CLAUDE.md`. Why each step sits where it does:
 
 `cancelHistoryJobs()` follows it: History archive copies and downloads write under a `.partial` name and record their row only after the rename, so aborting them leaves no half file and no row.
 
-`cancelThemeVideoSaves()` follows it: a theme video streams to a `.part` file and its row is written last, so aborting leaves no row and no reopened database; a partial a crash leaves behind is swept by the next save.
+`cancelThemeVideoSaves()` follows it: every theme video fetch (Stream or Download, including a finished stream held for the player) writes a `.part` file and its row last, so aborting leaves no row and no reopened database; the held partials are unlinked on the spot, and one a crash leaves behind is swept by the next fetch.
 
 `cancelModJobs()` follows it: a GameBanana mod install copies into a `<name>.navihub-partial` folder and records its ledger only after the rename, so aborting removes the partial files and writes no ledger row. `cancelRomScan()` stops the game-folder scan, whose last step reads the library. See [emulation.md](emulation.md). `cancelKindleJobs()` stops a Kindle check between device files (a check only reads the device and writes its snapshot under `userData/kindle/`), and through `kindleSend.cancelSends()` kills a running Send to Kindle `gio copy` at once and stops its ledger writes: the cut-off file's `kindle_send` row stays `pending`, and the next launch offers it under Unfinished sends. See [kindle.md](kindle.md).
 

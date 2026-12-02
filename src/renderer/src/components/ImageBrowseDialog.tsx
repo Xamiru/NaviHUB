@@ -155,7 +155,8 @@ function SourcePanel({
     enabled:
       !info.needsKey && submitted !== null && (!searchable || submitted.trim().length > 0),
     // Keep the grid and pager up while the next page loads.
-    placeholderData: (previous) => previous
+    placeholderData: (previous) => previous,
+    refetchOnWindowFocus: false
   })
   // Shares the section's cache entry — used to mark already-saved results.
   const mediaId = m.id

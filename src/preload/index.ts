@@ -224,7 +224,8 @@ const api: NaviApi = {
   },
   achievements: {
     list: (mediaId) => ipcRenderer.invoke('achievements:list', mediaId),
-    resolveSteam: (mediaId) => ipcRenderer.invoke('achievements:resolveSteam', mediaId),
+    resolveSteam: (mediaId, localOnly) =>
+      ipcRenderer.invoke('achievements:resolveSteam', mediaId, localOnly),
     setupSteam: (mediaId, appid) => ipcRenderer.invoke('achievements:setupSteam', mediaId, appid),
     raConsoles: () => ipcRenderer.invoke('achievements:raConsoles'),
     raSearch: (query, consoleId) => ipcRenderer.invoke('achievements:raSearch', query, consoleId),
@@ -238,6 +239,8 @@ const api: NaviApi = {
     swapNames: (firstId, secondId) =>
       ipcRenderer.invoke('achievements:swapNames', firstId, secondId),
     launchCheck: (mediaId) => ipcRenderer.invoke('achievements:launchCheck', mediaId),
+    health: (mediaId) => ipcRenderer.invoke('achievements:health', mediaId),
+    openGameFolder: (mediaId) => ipcRenderer.invoke('achievements:openGameFolder', mediaId),
     goldbergState: (mediaId) => ipcRenderer.invoke('achievements:goldbergState', mediaId),
     goldbergInstall: (mediaId) => ipcRenderer.invoke('achievements:goldbergInstall', mediaId),
     goldbergRestore: (mediaId) => ipcRenderer.invoke('achievements:goldbergRestore', mediaId),
@@ -424,7 +427,10 @@ const api: NaviApi = {
     videos: (themeId) => ipcRenderer.invoke('themes:videos', themeId),
     fetchVideos: (themeId) => ipcRenderer.invoke('themes:fetchVideos', themeId),
     saveVideo: (videoId) => ipcRenderer.invoke('themes:saveVideo', videoId),
-    removeSavedVideo: (videoId) => ipcRenderer.invoke('themes:removeSavedVideo', videoId)
+    removeSavedVideo: (videoId) => ipcRenderer.invoke('themes:removeSavedVideo', videoId),
+    streamVideo: (videoId) => ipcRenderer.invoke('themes:streamVideo', videoId),
+    stopVideoStream: (videoId) => ipcRenderer.invoke('themes:stopVideoStream', videoId),
+    videoJob: (videoId) => ipcRenderer.invoke('themes:videoJob', videoId)
   },
   pictures: {
     list: (mediaId, kind) => ipcRenderer.invoke('pictures:list', mediaId, kind),

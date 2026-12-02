@@ -47,7 +47,8 @@ export default function SpotifyTrackRecoveryDialog({ sourceKind, trackId, title,
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const remote = useQuery({ queryKey: qk.music.spotifyAudioSearch(submitted),
-    queryFn: () => api.music.spotifySearchAudio(submitted), enabled: Boolean(submitted) })
+    queryFn: () => api.music.spotifySearchAudio(submitted), enabled: Boolean(submitted),
+    refetchOnWindowFocus: false })
   const local = useQuery({ queryKey: qk.music.search(localSearch),
     queryFn: () => api.music.search(localSearch), enabled: Boolean(localSearch.trim()) })
   const ranked = useMemo(() => rankMusicSources({ title, artist, duration }, remote.data ?? []), [remote.data, title, artist, duration])

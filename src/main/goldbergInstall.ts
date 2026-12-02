@@ -10,6 +10,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'fs'
+import { readFile, stat } from 'fs/promises'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import * as achievementRepo from './repos/achievementRepo'
@@ -105,6 +106,21 @@ export function isGoldbergFile(path: string, kind: 'api' | 'loader' = 'api'): bo
     return hit.markers >= (kind === 'loader' ? 2 : 1)
   } catch {
     return false
+  }
+}
+
+// Reads a DLL's bytes off the main thread and caches the verdict, so the
+// synchronous isGoldbergFile that goldbergState runs next is a cache hit. The
+// tracking check opens with the tab, and a gbe_fork DLL can be 20+ MB.
+export async function primeGoldbergCheck(path: string): Promise<void> {
+  try {
+    const st = await stat(path)
+    const hit = dllVerdicts.get(path)
+    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return
+    const bytes = await readFile(path)
+    dllVerdicts.set(path, { size: st.size, mtimeMs: st.mtimeMs, markers: goldbergMarkerCount(bytes) })
+  } catch {
+    // isGoldbergFile handles the file on its own; nothing to prime.
   }
 }
 

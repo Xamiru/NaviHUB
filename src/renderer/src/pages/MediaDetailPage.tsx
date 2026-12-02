@@ -5,10 +5,10 @@ import MediaTagRow from '../components/MediaTagRow'
 import { StatInline } from '../components/StatTile'
 import ActionMenu from '../components/ActionMenu'
 import Tabs, { TabPanel, type TabDef } from '../components/Tabs'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
-import { useLeaveDeleted, usePersistedState } from '../lib/navState'
+import { readPersisted, useLeaveDeleted, usePersistedState } from '../lib/navState'
 import { useScoreMax, useStatuses } from '../lib/hooks'
 import { qk } from '../lib/queryKeys'
 import { usePlayerControls, type Track } from '../lib/player'
@@ -157,6 +157,26 @@ export default function MediaDetailPage({ cfg }: { cfg: MediaConfig }) {
   )
   // A remembered tab that no longer exists (the last quote was deleted) shows Overview.
   const tab = tabs.some((t) => t.key === tabState) ? tabState : 'overview'
+  // The routed page is keyed by pathname, so a link to this same title with a
+  // different ?tab= (the tracking check's "Go to the Playtime tab", a toast's
+  // "Open tracking check") does not remount it and the seed above never runs
+  // again. A new entry pushed with ?tab= switches the tab; Back and Forward
+  // restore the tab that entry had.
+  const { key: entryKey } = useLocation()
+  const navType = useNavigationType()
+  useEffect(() => {
+    const valid = (t: DetailTab | null | undefined): t is DetailTab =>
+      !!t && tabs.some((x) => x.key === t)
+    if (navType === 'POP') {
+      const stored = readPersisted<DetailTab>(entryKey, 'detailTab')
+      const next = valid(stored) ? stored : valid(requested) ? requested : 'overview'
+      if (next !== tabState) setTab(next)
+    } else if (valid(requested)) {
+      setTab(requested)
+    }
+    // Only a change of history entry applies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryKey])
 
   const { data: m, isLoading, isError, error, refetch } = useQuery({
     queryKey: qk.media.detail(mediaId),

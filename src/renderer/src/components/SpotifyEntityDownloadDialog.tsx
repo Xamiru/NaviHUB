@@ -73,6 +73,8 @@ export default function SpotifyEntityDownloadDialog({
   const [country, setCountry] = useState('US')
   const [loadingRelease, setLoadingRelease] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // No saved catalogue yet: wait for the user to press Find sources.
+  const [idle, setIdle] = useState(false)
 
   const ref = useMemo(() => ({ kind, entityId }), [kind, entityId])
   const { data: readiness } = useQuery({
@@ -167,7 +169,7 @@ export default function SpotifyEntityDownloadDialog({
       setError(entityState.error)
     } else {
       bootstrapped.current = true
-      void discoverCandidates()
+      setIdle(true)
     }
     // This is a one-time bootstrap. Subsequent state refreshes are applied by
     // the building-to-ready effect below without starting another inspection.
@@ -426,6 +428,23 @@ export default function SpotifyEntityDownloadDialog({
               onClick={() => void api.music.spotifyCancelInspection(entityState?.state === 'building' ? entityState.jobId : undefined)}
             >
               Cancel inspection
+            </button>
+          </div>
+        )}
+
+        {idle && !building && !inspection && !error && (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-300">
+              No catalogue is saved for this {kind} yet. Finding sources looks it up online.
+            </p>
+            <button
+              className="btn-primary"
+              onClick={() => {
+                setIdle(false)
+                void discoverCandidates()
+              }}
+            >
+              Find sources
             </button>
           </div>
         )}

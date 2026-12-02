@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { AchievementProvider, MediaDetail } from '@shared/types'
+import type { AchievementHealthAction, AchievementProvider, MediaDetail } from '@shared/types'
 import { api } from '../lib/api'
 import { qk } from '../lib/queryKeys'
 import { confirmDialog } from '../lib/confirm'
@@ -16,7 +17,8 @@ import {
   type TrophySort
 } from '../lib/achievementDisplay'
 import AchievementSetupDialog, { reportSetup } from './AchievementSetupDialog'
-import GoldbergWizardDialog from './GoldbergWizardDialog'
+import GoldbergWizardDialog, { GBE_RELEASES } from './GoldbergWizardDialog'
+import AchievementHealthPanel, { HealthDot, TrackingStatusLine } from './AchievementHealthPanel'
 import AchievementNameDialog from './AchievementNameDialog'
 import { Field } from './Field'
 import EmptyState from './EmptyState'
@@ -56,7 +58,10 @@ function dateInputToMs(value: string): number | null {
 
 export default function AchievementsSection({ m }: { m: MediaDetail }) {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const [setupProvider, setSetupProvider] = useState<AchievementProvider | null>(null)
+  // null: follow the verdict (open when something blocks saving).
+  const [checkOpen, setCheckOpen] = useState<boolean | null>(null)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [filter, setFilter] = usePersistedState<TrophyFilter>('trophyFilter', 'all')
@@ -75,6 +80,16 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
     queryKey: qk.achievements.list(m.id),
     queryFn: () => api.achievements.list(m.id)
   })
+  // The tracking check reads the game folder only (no network), so it runs
+  // with the tab. The folder changes outside the app (a DLL added by hand),
+  // so every visit reads it fresh.
+  const healthQuery = useQuery({
+    queryKey: qk.achievements.health(m.id),
+    queryFn: () => api.achievements.health(m.id),
+    enabled: query.data?.eligible === true,
+    refetchOnMount: 'always'
+  })
+  const health = healthQuery.data
 
   async function refresh(): Promise<void> {
     await qc.invalidateQueries({ queryKey: qk.achievements.all })
@@ -124,28 +139,55 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
   }
 
   if (!data.tracking) {
+    const suggested: AchievementProvider = health?.suggestion?.provider ?? 'steam'
+    const other: AchievementProvider = suggested === 'steam' ? 'ra' : 'steam'
     return (
       <>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <SetupCard
-            title="Steam achievements"
-            body="For PC games. The provider supplies the set, rarity and artwork; compatible emulator files can supply unlocks."
-            onClick={() => setSetupProvider('steam')}
-          />
-          <SetupCard
-            title="RetroAchievements"
-            body="For emulated games. Your RetroAchievements account supplies the set, points, rarity and unlock history."
-            onClick={() => setSetupProvider('ra')}
-          />
+        <div className="card max-w-3xl p-5">
+          <div className="flex items-start gap-3">
+            <span className="mt-2">
+              <HealthDot state="untracked" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-lg font-semibold text-white">Track achievements for {m.title}</h2>
+              <p className="mt-1 text-sm leading-6 text-gray-300">
+                {health
+                  ? health.detail
+                  : healthQuery.isLoading
+                    ? 'Looking at the game folder…'
+                    : 'Pick the game’s Steam entry, or its RetroAchievements entry for an emulated game.'}
+              </p>
+              {health?.suggestion?.gameId && (
+                <p className="mt-2 text-xs text-gray-400">
+                  Found app id {health.suggestion.gameId}. {health.suggestion.why}.
+                </p>
+              )}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button className="btn-primary" onClick={() => setSetupProvider(suggested)}>
+                  {suggested === 'steam' ? 'Track with Steam' : 'Track with RetroAchievements'}
+                </button>
+                <button className="btn-ghost" onClick={() => setSetupProvider(other)}>
+                  {other === 'steam' ? 'Use Steam instead' : 'Use RetroAchievements instead'}
+                </button>
+              </div>
+              <p className="mt-4 text-xs leading-5 text-gray-400">
+                Steam: for PC games. Steam supplies the list, rarity and art; the game’s Steam
+                emulator saves unlocks. RetroAchievements: for emulated games, with your account’s
+                points and unlock history.
+              </p>
+            </div>
+          </div>
         </div>
         {setupProvider && (
           <AchievementSetupDialog
             mediaId={m.id}
             provider={setupProvider}
+            initialId={setupProvider === 'steam' ? health?.suggestion?.gameId : null}
             onClose={() => setSetupProvider(null)}
             onDone={(result) => {
               setSetupProvider(null)
               reportSetup(result)
+              setCheckOpen(true)
               void refresh()
             }}
           />
@@ -163,12 +205,18 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
   )
   const source = schemaSourceInfo(tracking)
   const sourceLine = [
-    providerLabel(tracking.provider),
     source.label,
     tracking.schemaFetchedAt ? `fetched ${formatAchievementDate(tracking.schemaFetchedAt)}` : null
   ]
     .filter(Boolean)
-    .join(' / ')
+    .join(', ')
+  const showCheck = checkOpen ?? health?.state === 'cannot-record'
+  // Name swapping exists for lists paired by rank (Steam's community page).
+  // Elsewhere it is offered only once a name has been swapped, to undo it.
+  const canFixNames =
+    tracking.provider === 'steam' &&
+    achievements.length > 1 &&
+    (source.suggestRefetch || achievements.some((a) => a.nameStatus === 'manual'))
 
   function stopSelecting(): void {
     setSelecting(false)
@@ -195,6 +243,70 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
     })
   }
 
+  async function readSaves(): Promise<void> {
+    await act(async () => {
+      const result = await api.achievements.importEmu(m.id)
+      if (result.found === 0) {
+        setCheckOpen(true)
+        toast('No save files were found. The tracking check shows every place NaviHUB looked.', 'error')
+        return
+      }
+      const removed = result.removed
+        ? ` ${result.removed} withdrawn because the files now mark ${result.removed === 1 ? 'it' : 'them'} not earned.`
+        : ''
+      toast(
+        `Read ${result.found} file${result.found === 1 ? '' : 's'} from ${result.emus.join(', ')}. ${result.imported} new unlock${result.imported === 1 ? '' : 's'} imported.${removed}`,
+        'success'
+      )
+    })
+  }
+
+  async function changeLink(): Promise<void> {
+    const ok = await confirmDialog(
+      'Link this title to a different game? When the new list arrives, every unlock recorded for this title is removed, including ones marked by hand. Picking the same game keeps them.',
+      { confirmLabel: 'Choose game' }
+    )
+    if (ok) setSetupProvider(tracking.provider)
+  }
+
+  async function onHealthAction(action: AchievementHealthAction): Promise<void> {
+    switch (action) {
+      case 'setup':
+        setSetupProvider(tracking.provider)
+        return
+      case 'writeList':
+        await act(async () => {
+          const state = await api.achievements.goldbergInstall(m.id)
+          toast(`Wrote ${state.total} achievements to ${state.settingsDir ?? 'the game folder'}.`, 'success')
+        })
+        return
+      case 'readSaves':
+        await readSaves()
+        return
+      case 'changeLink':
+        await changeLink()
+        return
+      case 'markSeveral':
+        setSelecting(true)
+        return
+      case 'openFolder':
+        await api.achievements.openGameFolder(m.id).catch(toastError)
+        return
+      case 'openKeys':
+        navigate('/settings?tab=keys')
+        return
+      case 'refetch':
+        await act(async () => reportSetup(await api.achievements.refresh(m.id)))
+        return
+      case 'playtimeTab':
+        navigate({ search: '?tab=media' })
+        return
+      case 'emulatorReleases':
+        await api.app.openExternal(GBE_RELEASES).catch(toastError)
+        return
+    }
+  }
+
   async function disableTracking(): Promise<void> {
     const ok = await confirmDialog(
       'Stop tracking achievements for this title? The set and its recorded unlocks will be deleted.',
@@ -210,7 +322,16 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-xl font-semibold text-white">{m.title} trophy set</h2>
-              <p className="mt-1 text-xs text-gray-400">{sourceLine}</p>
+              <p className="mt-1 text-xs text-gray-400">
+                {providerLabel(tracking.provider)} · {sourceLine}
+              </p>
+              <TrackingStatusLine
+                health={health}
+                loading={healthQuery.isLoading}
+                open={showCheck}
+                onToggle={() => setCheckOpen(!showCheck)}
+                onRetry={() => void healthQuery.refetch()}
+              />
               {source.suggestRefetch && (
                 <p className="mt-2 max-w-xl text-xs leading-relaxed text-signal-caution">
                   Re-fetch the list to replace it with Steam’s exact one: names line up with
@@ -242,35 +363,17 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
           </button>
           <ActionMenu
             items={[
+              {
+                label: showCheck ? 'Hide tracking check' : 'Tracking check',
+                onSelect: () => {
+                  if (!health) void healthQuery.refetch()
+                  setCheckOpen(!showCheck)
+                }
+              },
               ...(tracking.provider === 'steam'
                 ? [
-                    {
-                      label: 'Import from emulator files',
-                      disabled: busy,
-                      onSelect: () =>
-                        act(async () => {
-                          const result = await api.achievements.importEmu(m.id)
-                          const removed = result.removed
-                            ? ` ${result.removed} withdrawn because the files now mark ${result.removed === 1 ? 'it' : 'them'} not earned.`
-                            : ''
-                          toast(
-                            result.found === 0
-                              ? 'No compatible emulator save files were found for this game.'
-                              : `Read ${result.found} file${result.found === 1 ? '' : 's'} from ${result.emus.join(', ')}. ${result.imported} new unlock${result.imported === 1 ? '' : 's'} imported.${removed}`,
-                            result.found === 0 ? 'error' : 'success'
-                          )
-                        })
-                    },
-                    {
-                      label: 'Fix achievement names',
-                      disabled: busy || achievements.length < 2,
-                      onSelect: () => setNameDialogOpen(true)
-                    },
-                    {
-                      label: 'Set up achievement saving',
-                      disabled: busy,
-                      onSelect: () => setWizardOpen(true)
-                    }
+                    { label: 'Read save files now', disabled: busy, onSelect: () => void readSaves() },
+                    { label: 'Achievement list…', disabled: busy, onSelect: () => setWizardOpen(true) }
                   ]
                 : []),
               {
@@ -280,6 +383,16 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
                   setSelecting(true)
                 }
               },
+              { label: 'Change linked game', disabled: busy, onSelect: () => void changeLink() },
+              ...(canFixNames
+                ? [
+                    {
+                      label: 'Fix achievement names',
+                      disabled: busy,
+                      onSelect: () => setNameDialogOpen(true)
+                    }
+                  ]
+                : []),
               {
                 label: 'Stop tracking',
                 danger: true,
@@ -290,6 +403,18 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
           />
         </div>
       </div>
+
+      {showCheck && health && (
+        <AchievementHealthPanel
+          health={health}
+          busy={busy}
+          fetching={healthQuery.isFetching}
+          sourceLine={sourceLine}
+          onAction={(action) => void onHealthAction(action)}
+          onRecheck={() => void healthQuery.refetch()}
+          onListOptions={health.emulator?.emulator === 'goldberg' || health.emulator?.canRestore ? () => setWizardOpen(true) : null}
+        />
+      )}
 
       {achievements.length === 0 ? (
         <EmptyState title="No achievements in this set" />
@@ -416,7 +541,22 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
       {wizardOpen && (
         <GoldbergWizardDialog
           mediaId={m.id}
-          onClose={() => setWizardOpen(false)}
+          onClose={() => {
+            setWizardOpen(false)
+            void refresh()
+          }}
+        />
+      )}
+      {setupProvider && (
+        <AchievementSetupDialog
+          mediaId={m.id}
+          provider={setupProvider}
+          onClose={() => setSetupProvider(null)}
+          onDone={(result) => {
+            setSetupProvider(null)
+            reportSetup(result)
+            void refresh()
+          }}
         />
       )}
       {nameDialogOpen && (
@@ -430,15 +570,5 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
         />
       )}
     </>
-  )
-}
-
-function SetupCard({ title, body, onClick }: { title: string; body: string; onClick: () => void }) {
-  return (
-    <div className="card flex flex-col p-5">
-      <h3 className="font-medium text-white">{title}</h3>
-      <p className="mb-4 mt-2 flex-1 text-sm leading-6 text-gray-400">{body}</p>
-      <button className="btn self-start" onClick={onClick}>Set up</button>
-    </div>
   )
 }

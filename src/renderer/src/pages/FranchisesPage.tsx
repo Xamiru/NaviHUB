@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { qk } from '../lib/queryKeys'
 import { usePersistedState } from '../lib/navState'
@@ -20,7 +20,7 @@ import PageHeader from '../components/PageHeader'
 // The franchise index: one hero card per curated franchise with the user's
 // completion state. Everything derives from the bundled canon + the per-type
 // library lists HomePage-style pages already share, plus the hero art cache
-// map (remote URL until cached).
+// map (cached local art only).
 export default function FranchisesPage() {
   const { items, isLoading, error, refetch: refetchLibrary, isFinished } =
     useFranchiseLibrary(FRANCHISE_MEDIA_TYPES)
@@ -41,22 +41,40 @@ export default function FranchisesPage() {
     return out
   }, [items, isFinished])
 
-  const { data: heroMap = {}, refetch } = useQuery({
+  const { data: heroMap = {}, isSuccess: heroMapLoaded } = useQuery({
     queryKey: qk.franchise.heroMap,
     queryFn: () => api.franchise.heroMap()
   })
-  // Fire the (tiny) hero download once per mount; re-read the map when the
-  // batch settles. Cards show the remote URL until a cached path lands, so a
-  // short delayed refetch is enough — polling artStatus would be more
-  // machinery than the swap is worth.
-  const fired = useRef(false)
+  // Hero art is downloaded only when the user presses the button; until a
+  // cached path lands the cards show their tinted panel, never a remote URL.
+  // While the batch runs, artStatus is polled and the map re-read when it ends.
+  const qc = useQueryClient()
+  const [caching, setCaching] = useState(false)
+  const { data: artStatus } = useQuery({
+    queryKey: qk.franchise.artStatus,
+    queryFn: () => api.franchise.artStatus(),
+    enabled: caching,
+    refetchInterval: caching ? 1500 : false
+  })
   useEffect(() => {
-    if (fired.current) return
-    fired.current = true
-    api.franchise.ensureHeroes().then((r) => {
-      if (r.started) window.setTimeout(() => refetch(), 4000)
+    if (caching && artStatus && !artStatus.running) {
+      setCaching(false)
+      qc.invalidateQueries({ queryKey: qk.franchise.heroMap })
+    }
+  }, [caching, artStatus, qc])
+  const artMissing = heroMapLoaded && Object.values(heroMap).some((path) => !path)
+  async function downloadArt(): Promise<void> {
+    await api.franchise.ensureHeroes()
+    // Read the status fresh before following it: a cached "not running" from an
+    // earlier batch would end this one at once. A batch already running (the
+    // other franchise page's) is followed the same way.
+    await qc.fetchQuery({
+      queryKey: qk.franchise.artStatus,
+      queryFn: () => api.franchise.artStatus(),
+      staleTime: 0
     })
-  }, [refetch])
+    setCaching(true)
+  }
 
   if (isLoading || error) {
     return (
@@ -91,12 +109,25 @@ export default function FranchisesPage() {
           </button>
         ))}
       </div>
+      {(artMissing || caching) && (
+        <div className="mb-4 flex items-center gap-3">
+          {caching ? (
+            <span className="chip text-gray-400" role="status">
+              Caching art{artStatus?.running ? ` ${artStatus.done}/${artStatus.total}` : '…'}
+            </span>
+          ) : (
+            <button className="btn-ghost" onClick={() => void downloadArt()}>
+              Download artwork
+            </button>
+          )}
+        </div>
+      )}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {shown.map((f) => (
           <FranchiseCard
             key={f.id}
             cfg={f}
-            heroSrcs={heroSources(heroMap[f.id], f.heroUrl)}
+            heroSrcs={heroSources(heroMap[f.id])}
             owned={progress.get(f.id)?.owned ?? 0}
             finished={progress.get(f.id)?.finished ?? 0}
           />
@@ -107,10 +138,10 @@ export default function FranchisesPage() {
 }
 
 // The cached hero is wide artwork shown in a 10rem banner, so cards load its
-// thumbnail and fall back to the full file; the remote URL serves until the
-// cache lands.
-function heroSources(cached: string | null | undefined, remote: string): string[] {
-  if (!cached) return [remote]
+// thumbnail and fall back to the full file. Nothing remote is shown before the
+// user downloads the artwork.
+function heroSources(cached: string | null | undefined): string[] {
+  if (!cached) return []
   return [thumbUrl(cached, 480), mediaUrl(cached)].filter((src): src is string => !!src)
 }
 
@@ -125,9 +156,9 @@ function FranchiseCard({
   owned: number
   finished: number
 }) {
-  // A failed source falls through to the next; when every one fails (a remote
-  // hero before the cache lands) the card shows its tinted panel instead of a
-  // broken image, and retries once the cached paths replace the URL.
+  // A failed source falls through to the next; when every one fails (or there
+  // is no cached art yet) the card shows its tinted panel instead of a broken
+  // image.
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set())
   const heroSrc = heroSrcs.find((src) => !failed.has(src))
   const total = cfg.entries.length

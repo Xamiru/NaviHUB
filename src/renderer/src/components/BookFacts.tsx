@@ -176,7 +176,8 @@ function EditionPicker({
   const { data: editions = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: qk.books.editions(mediaId),
     queryFn: () => api.books.editions(mediaId),
-    staleTime: 10 * 60_000
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false
   })
 
   async function choose(id: number): Promise<void> {

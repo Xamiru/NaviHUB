@@ -13,7 +13,7 @@ import { Field } from './Field'
 import { mediaUrl } from '@shared/mediaUrl'
 import { formatBytes } from '@shared/torrents'
 import { pickThemeVideo, themeVideoLabel } from '@shared/themeVideo'
-import type { ThemeVideo } from '@shared/types'
+import type { ThemeVideo, ThemeVideoJob } from '@shared/types'
 
 // One theme the dialog can show; Previous and Next walk the list it was given.
 export interface ThemeVideoTarget {
@@ -23,8 +23,8 @@ export interface ThemeVideoTarget {
   anime: string
 }
 
-// Plays a theme's opening or ending video. It streams from AnimeThemes unless a
-// copy was saved. The library's player (/watch) is for local files with episodes
+// Plays a theme's opening or ending video: a saved copy from disk, anything else
+// only after the user presses Stream or Download. The library's player (/watch) is for local files with episodes
 // to track; this is a clip over the page.
 export default function ThemeVideoDialog({
   targets,
@@ -39,20 +39,7 @@ export default function ThemeVideoDialog({
 }): JSX.Element | null {
   const at = targets.findIndex((t) => t.themeId === themeId)
   const target = targets[at]
-  const music = usePlayerControls()
-  const { claimMediaSession } = music
-
-  // Music pauses rather than stops, so a 90-second opening does not cost the queue.
-  const pauseMusic = useRef(music)
-  pauseMusic.current = music
-  // Once per opening: StrictMode runs this effect twice with the same stale
-  // isPlaying, and a second toggle would start the music again.
-  const pausedOnOpen = useRef(false)
-  useEffect(() => {
-    if (pausedOnOpen.current) return
-    pausedOnOpen.current = true
-    if (pauseMusic.current.isPlaying) pauseMusic.current.toggle()
-  }, [])
+  const { claimMediaSession } = usePlayerControls()
   useEffect(() => () => claimMediaSession(null), [claimMediaSession])
 
   // A refresh can replace the songs under an open dialog.
@@ -116,10 +103,21 @@ export default function ThemeVideoDialog({
   )
 }
 
-function sourceOf(v: ThemeVideo): { id: number; src: string } {
-  return { id: v.id, src: mediaUrl(v.filePath) ?? v.url }
+type Source = { id: number; src: string; saved: boolean; autoPlay: boolean }
+
+function savedSource(v: ThemeVideo, autoPlay: boolean): Source | null {
+  const src = mediaUrl(v.filePath)
+  return src ? { id: v.id, src, saved: true, autoPlay } : null
 }
 
+const megabytes = (n: number): string => `${(n / 1e6).toFixed(1)} MB`
+function fetchedText(job: ThemeVideoJob): string {
+  return job.total ? `${megabytes(job.written)} of ${megabytes(job.total)}` : megabytes(job.written)
+}
+
+// Nothing here reaches the network until a press: a saved copy plays from disk,
+// anything else waits for Stream or Download. Both share one fetch in main, so
+// Download after Stream keeps the bytes already fetched.
 function ThemeVideoPlayer({
   themeId,
   title,
@@ -130,38 +128,29 @@ function ThemeVideoPlayer({
   anime: string
 }): JSX.Element {
   const qc = useQueryClient()
-  // Songs saved before videos existed have no rows yet. Opening this dialog is
-  // the user asking for the video, so the first open looks them up.
-  const {
-    data: videos,
-    error,
-    isFetching,
-    refetch
-  } = useQuery({
+  const music = usePlayerControls()
+  const { claimMediaSession } = music
+  // Read again on every opening: a saved copy may have been deleted or its drive
+  // unplugged since. Local only; Look up videos is the one network read.
+  const { data: videos, error, isFetching, refetch } = useQuery({
     queryKey: qk.themes.videos(themeId),
-    queryFn: async () => {
-      const known = await api.themes.videos(themeId)
-      return known.length ? known : api.themes.fetchVideos(themeId)
-    },
+    queryFn: () => api.themes.videos(themeId),
     retry: false,
-    // Read again on every opening: a saved copy may have been deleted or its
-    // drive unplugged since. Only an empty list reaches the network.
     staleTime: 0,
     refetchOnWindowFocus: false
   })
 
   const [creditless, setCreditless] = useState(loadPreferCreditless)
   const [choice, setChoice] = useState<number | null>(null)
-  const [busy, setBusy] = useState<'save' | 'remove' | null>(null)
+  const [busy, setBusy] = useState<'save' | 'remove' | 'lookup' | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [playing, setPlaying] = useState(false)
-  // What is mounted. Saving a copy mid-play must not restart the video, so the
-  // source changes only with the version or when its file is deleted.
-  const [source, setSource] = useState<{ id: number; src: string } | null>(null)
+  // What is mounted. Keeping a stream mid-play must not restart the video, so
+  // the source changes only with the version, a press, or a deleted file.
+  const [source, setSource] = useState<Source | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const alive = useRef(true)
-  const fellBack = useRef(new Set<number>())
   useEffect(() => {
     alive.current = true
     return () => {
@@ -174,13 +163,32 @@ function ThemeVideoPlayer({
   const selectedRef = useRef<ThemeVideo | null>(null)
   selectedRef.current = selected
   const selectedId = selected?.id ?? null
+
+  // A version change shows its saved copy, or waits for a press. A stream of the
+  // version left behind stops unless it was finished or kept (main decides).
+  const streamed = useRef(new Set<number>())
   useEffect(() => {
     const v = selectedRef.current
     setProblem(null)
-    setSource(v ? sourceOf(v) : null)
+    setSource(v ? savedSource(v, true) : null)
+    return () => {
+      if (selectedId != null && streamed.current.has(selectedId)) {
+        streamed.current.delete(selectedId)
+        void api.themes.stopVideoStream(selectedId)
+      }
+    }
   }, [selectedId])
 
-  // Every <video> this mounts, a retry included, starts at the remembered volume.
+  // The fetch's progress while one runs (a local read, polled).
+  const { data: job } = useQuery({
+    queryKey: qk.themes.videoJob(selectedId ?? 0),
+    queryFn: () => api.themes.videoJob(selectedId!),
+    enabled: selectedId != null && !selected?.filePath,
+    refetchInterval: (q) => (q.state.data?.state === 'fetching' ? 700 : false),
+    refetchOnWindowFocus: false
+  })
+
+  // Every <video> this mounts starts at the remembered volume.
   const attachVideo = useCallback((el: HTMLVideoElement | null) => {
     videoRef.current = el
     if (!el) return
@@ -191,25 +199,13 @@ function ThemeVideoPlayer({
     if (document.activeElement?.getAttribute('role') === 'dialog') el.focus()
   }, [])
 
-  // The saved copy may have appeared or vanished since the list was read, so a
-  // retry reads it again and plays whichever exists now.
-  async function retry(afterError = false): Promise<void> {
-    const failed = source?.src
-    const { data } = await refetch()
-    if (!alive.current) return
-    const v = data?.find((row) => row.id === selectedRef.current?.id)
-    const next = v ? sourceOf(v) : null
-    // The copy is still there, so the file itself is what fails. (A video gone
-    // from the list needs nothing here: the picker moves on and mounts another.)
-    if (afterError && next?.src === failed) {
-      setProblem('The saved copy could not be played.')
-      return
-    }
-    if (next) setSource(next)
-    setProblem(null)
+  // Music pauses rather than stops, so a 90-second opening does not cost the queue.
+  const musicRef = useRef(music)
+  musicRef.current = music
+  function pauseMusic(): void {
+    if (musicRef.current.isPlaying) musicRef.current.toggle()
   }
 
-  const { claimMediaSession } = usePlayerControls()
   useEffect(() => {
     claimMediaSession({
       title,
@@ -226,18 +222,59 @@ function ThemeVideoPlayer({
     })
   }, [claimMediaSession, title, anime, playing])
 
-  async function save(v: ThemeVideo): Promise<void> {
-    setBusy('save')
+  async function lookUp(): Promise<void> {
+    setBusy('lookup')
     setNote(null)
-    setChoice(v.id)
     try {
-      await api.themes.saveVideo(v.id)
-      await qc.invalidateQueries({ queryKey: qk.themes.videos(themeId) })
-      if (alive.current) setNote('Saved for offline.')
+      qc.setQueryData(qk.themes.videos(themeId), await api.themes.fetchVideos(themeId))
     } catch (e) {
       if (alive.current) setNote(errorMessage(e))
     } finally {
       if (alive.current) setBusy(null)
+    }
+  }
+
+  async function startStream(v: ThemeVideo): Promise<void> {
+    setNote(null)
+    setProblem(null)
+    try {
+      const status = await api.themes.streamVideo(v.id)
+      if (!alive.current) return
+      qc.setQueryData(qk.themes.videoJob(v.id), status)
+      if (status.state !== 'saved') streamed.current.add(v.id)
+      setSource({ id: v.id, src: `navimg://themestream/${v.id}`, saved: false, autoPlay: true })
+    } catch (e) {
+      if (alive.current) setNote(errorMessage(e))
+    }
+  }
+
+  async function download(v: ThemeVideo): Promise<void> {
+    setBusy('save')
+    setNote(null)
+    setChoice(v.id)
+    // Main registers the fetch before this resolves, so the progress poll that
+    // follows sees it.
+    const saving = api.themes.saveVideo(v.id)
+    void qc.invalidateQueries({ queryKey: qk.themes.videoJob(v.id) })
+    try {
+      await saving
+      streamed.current.delete(v.id)
+      await qc.invalidateQueries({ queryKey: qk.themes.videos(themeId) })
+      if (!alive.current) return
+      setNote('Downloaded.')
+      // A playing stream carries on; otherwise the copy is ready to play. Read
+      // from the cache: this render's rows predate the refetch.
+      const now = qc
+        .getQueryData<ThemeVideo[]>(qk.themes.videos(themeId))
+        ?.find((row) => row.id === v.id)
+      if (now?.filePath && selectedRef.current?.id === v.id) {
+        setSource((s) => s ?? savedSource(now, false))
+      }
+    } catch (e) {
+      if (alive.current) setNote(errorMessage(e))
+    } finally {
+      if (alive.current) setBusy(null)
+      void qc.invalidateQueries({ queryKey: qk.themes.videoJob(v.id) })
     }
   }
 
@@ -254,22 +291,36 @@ function ThemeVideoPlayer({
     try {
       await api.themes.removeSavedVideo(v.id)
       await qc.invalidateQueries({ queryKey: qk.themes.videos(themeId) })
-      if (alive.current) {
-        setProblem(null)
-        // The picker may have moved on while the file was being deleted.
-        const now = selectedRef.current
-        setSource(!now ? null : now.id === v.id ? { id: v.id, src: v.url } : sourceOf(now))
-      }
+      await qc.invalidateQueries({ queryKey: qk.themes.videoJob(v.id) })
+      if (alive.current) setProblem(null)
     } catch (e) {
       if (alive.current) {
         setNote(errorMessage(e))
-        setSource(sourceOf(v))
+        setSource(savedSource(v, false))
       }
     } finally {
       if (alive.current) setBusy(null)
     }
   }
 
+  // The saved copy may have vanished since the list was read: read it again.
+  // A copy that is still listed is what fails; one that is gone leaves the
+  // version waiting for a press.
+  async function retry(): Promise<void> {
+    const failed = source
+    const { data } = await refetch()
+    if (!alive.current) return
+    const v = data?.find((row) => row.id === selectedRef.current?.id)
+    const next = v ? savedSource(v, true) : null
+    if (failed?.saved && next?.src === failed.src) {
+      setProblem('The saved copy could not be played.')
+      return
+    }
+    setProblem(null)
+    setSource(next)
+  }
+
+  const fetching = job?.state === 'fetching'
   const versions = new Set(videos?.map((v) => v.version ?? 1))
   return (
     <>
@@ -282,8 +333,11 @@ function ThemeVideoPlayer({
             className="h-full w-full object-contain"
             aria-label={`${title}, ${anime}`}
             controls
-            autoPlay
-            onPlay={() => setPlaying(true)}
+            autoPlay={source.autoPlay}
+            onPlay={() => {
+              pauseMusic()
+              setPlaying(true)
+            }}
             onPause={() => setPlaying(false)}
             onVolumeChange={(e) =>
               saveVideoPrefs({
@@ -294,18 +348,25 @@ function ThemeVideoPlayer({
             }
             onError={() => {
               setPlaying(false)
-              // A saved copy that has gone missing since the list was read: read
-              // it again, which streams instead. Once, so a broken file stops.
-              if (source.src.startsWith('navimg:') && !fellBack.current.has(source.id)) {
-                fellBack.current.add(source.id)
-                void retry(true)
+              if (source.saved) {
+                void retry()
                 return
               }
-              setProblem(
-                source.src.startsWith('navimg:')
-                  ? 'The saved copy could not be played.'
-                  : 'The video could not be streamed. Check the connection, or try another version.'
-              )
+              setSource(null)
+              // Main knows why: a dropped connection, or a file that is not a video.
+              const id = source.id
+              void api.themes
+                .videoJob(id)
+                .catch(() => null)
+                .then((st) => {
+                  if (!alive.current) return
+                  setNote(
+                    st?.state === 'failed' && st.error
+                      ? `The stream stopped: ${st.error}`
+                      : 'The stream stopped. Check the connection, then press Stream again.'
+                  )
+                  void qc.invalidateQueries({ queryKey: qk.themes.videoJob(id) })
+                })
             }}
           />
         ) : (
@@ -316,15 +377,36 @@ function ThemeVideoPlayer({
                 : isFetching || busy === 'remove'
                   ? 'Loading…'
                   : videos && videos.length === 0
-                    ? 'AnimeThemes has no video for this song.'
-                    : 'Loading…')}
+                    ? 'No videos are known for this song yet.'
+                    : selected
+                      ? `Not downloaded${selected.size ? ` · ${formatBytes(selected.size)}` : ''}. Nothing is fetched until you press Stream or Download.`
+                      : 'Loading…')}
             {(problem || (error && !isFetching)) && (
+              <div className="mt-3">
+                <button className="btn-ghost" onClick={() => void retry()}>
+                  Try again
+                </button>
+              </div>
+            )}
+            {!problem && !error && videos && videos.length === 0 && !isFetching && (
               <div className="mt-3">
                 <button
                   className="btn-ghost"
-                  onClick={() => void retry()}
+                  disabled={busy != null}
+                  onClick={() => void lookUp()}
                 >
-                  Try again
+                  {busy === 'lookup' ? 'Looking up…' : 'Look up videos'}
+                </button>
+              </div>
+            )}
+            {!problem && selected && !selected.filePath && (
+              <div className="mt-3">
+                <button
+                  className="btn-primary"
+                  disabled={busy === 'remove'}
+                  onClick={() => void startStream(selected)}
+                >
+                  Stream
                 </button>
               </div>
             )}
@@ -362,7 +444,8 @@ function ThemeVideoPlayer({
               onChange={(e) => {
                 setCreditless(e.target.checked)
                 savePreferCreditless(e.target.checked)
-                const v = videos && pickThemeVideo(videos, { creditless: e.target.checked, anySaved: false })
+                const v =
+                  videos && pickThemeVideo(videos, { creditless: e.target.checked, anySaved: false })
                 setChoice(v?.id ?? null)
               }}
             />
@@ -377,14 +460,25 @@ function ThemeVideoPlayer({
               {busy === 'remove' ? 'Removing…' : 'Remove saved copy'}
             </button>
           ) : (
-            <button className="btn-ghost" disabled={busy != null} onClick={() => void save(selected)}>
-              {busy === 'save' ? 'Saving…' : 'Save for offline'}
+            <button
+              className="btn-ghost"
+              disabled={busy != null}
+              onClick={() => void download(selected)}
+            >
+              {busy === 'save'
+                ? `Downloading…${job && job.written ? ` ${fetchedText(job)}` : ''}`
+                : 'Download'}
             </button>
           )}
         </div>
       )}
       <p className="mt-2 min-h-[1rem] text-xs text-gray-400" role="status">
-        {note}
+        {note ??
+          (fetching && busy !== 'save' && job
+            ? `Fetched ${fetchedText(job)}${job.keep ? ', keeping it' : ''}`
+            : job?.state === 'ready' && !selected?.filePath
+              ? 'Streamed in full. Download keeps it without fetching again; otherwise it is deleted when the app closes.'
+              : null)}
       </p>
     </>
   )

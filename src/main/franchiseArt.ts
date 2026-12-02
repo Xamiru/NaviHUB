@@ -1,9 +1,10 @@
 // Caches the curated franchise artwork (franchise heroes, entry backgrounds,
 // character portraits from @shared/franchises) into the content-addressed
-// media/ pool. The renderer renders the remote https URL until a cached path
-// exists (CSP allows img-src https:), so nothing here ever blocks a page —
-// ensureArt/ensureHeroes fire a background batch and return immediately; the
-// page polls franchise:artStatus and re-fetches its map when the run ends.
+// media/ pool. Nothing is fetched until the user presses Download artwork, and
+// the renderer shows only cached files (never the remote URL), so nothing here
+// ever blocks a page — ensureArt/ensureHeroes fire a background batch and return
+// immediately; the page polls franchise:artStatus and re-fetches its map when
+// the run ends.
 //
 // Downloads are resumable for free: every file is content-addressed by URL
 // (files.ts dlFileName), so a killed run just skips what already landed.

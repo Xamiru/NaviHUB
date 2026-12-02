@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AchievementSetupDialog from '@/components/AchievementSetupDialog'
 import { TrophyRow } from '@/components/TrophyDisplay'
 import AchievementNameDialog from '@/components/AchievementNameDialog'
@@ -12,6 +12,7 @@ import AchievementsPage from '@/pages/AchievementsPage'
 import ConfirmHost from '@/components/ConfirmHost'
 import { api } from '@/lib/api'
 import type {
+  AchievementHealth,
   AchievementListPayload,
   AchievementRow,
   AchievementsOverview,
@@ -37,8 +38,12 @@ vi.mock('@/lib/api', () => ({
       list: vi.fn(),
       overview: vi.fn(),
       recent: vi.fn(async () => []),
-      testPopup: vi.fn()
-    }
+      testPopup: vi.fn(async () => {}),
+      health: vi.fn(),
+      importEmu: vi.fn(),
+      openGameFolder: vi.fn(async () => {})
+    },
+    app: { openExternal: vi.fn(async () => {}) }
   }
 }))
 
@@ -60,6 +65,7 @@ describe('achievement setup', () => {
       />
     )
 
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Load systems' }))
     expect(await screen.findByRole('combobox', { name: 'System' })).toBeInTheDocument()
     expect(await screen.findByRole('option', { name: 'SNES' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Game title' })).toBeDisabled()
@@ -260,7 +266,7 @@ describe('one-click Goldberg setup', () => {
       goldberg({ emulator: 'none', gameDir: null, dllName: null })
     )
     renderWithQuery(<GoldbergWizardDialog mediaId={7} onClose={vi.fn()} />)
-    expect(await screen.findByText(/cannot be set up here/)).toBeInTheDocument()
+    expect(await screen.findByText(/there is no list to write/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Write the achievement list/ })).not.toBeInTheDocument()
   })
 })
@@ -327,6 +333,9 @@ describe('achievements tab', () => {
     }
   }
   const media = { id: 1, title: 'Yakuza 6' } as MediaDetail
+  beforeEach(() => {
+    vi.mocked(api.achievements.health).mockResolvedValue(health({}))
+  })
 
   it('names the list source and asks for a re-fetch when names were rank-paired', async () => {
     vi.mocked(api.achievements.list).mockResolvedValue(payload())
@@ -359,6 +368,138 @@ describe('achievements tab', () => {
     expect(screen.getByText(/No achievements match/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Show all achievements' }))
     expect(screen.getByText('Pizza Chef')).toBeInTheDocument()
+  })
+})
+
+function health(over: Partial<AchievementHealth>): AchievementHealth {
+  return {
+    state: 'confirmed',
+    reason: 'saving',
+    headline: 'Achievements are being saved',
+    detail: 'NaviHUB reads the GSE save file.',
+    steps: [],
+    primary: null,
+    actions: ['readSaves', 'markSeveral', 'openFolder'],
+    provider: 'steam',
+    providerGameId: '2161700',
+    total: 3,
+    earned: 1,
+    exeDir: 'D:\\Persona 3 Reload\\P3R\\Binaries\\Win64',
+    gameDir: 'D:\\Persona 3 Reload\\P3R\\Binaries\\Win64',
+    folderFiles: [],
+    cracks: [],
+    emulator: null,
+    saveFiles: [],
+    lastSession: null,
+    lastUnlockAt: null,
+    suggestion: null,
+    report: 'NaviHUB achievement check: Persona 3 Reload',
+    ...over
+  }
+}
+
+describe('tracking check', () => {
+  const media = { id: 1, title: 'Persona 3 Reload' } as MediaDetail
+  const tracked: AchievementListPayload = {
+    eligible: true,
+    tracking: { provider: 'steam', providerGameId: '2161700', schemaFetchedAt: '2026-12-02 12:00:00', schemaSource: 'public-api' },
+    summary: { unlocked: 0, total: 2, points: null },
+    achievements: [row({ id: 1, name: 'First' }), row({ id: 2, name: 'Second' })]
+  }
+  beforeEach(() => {
+    vi.mocked(api.achievements.health).mockResolvedValue(health({}))
+  })
+
+  it('opens by itself when the release saves nothing, with the steps and the report', async () => {
+    const user = userEvent.setup()
+    // user-event installs its own clipboard stub; spy on it.
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    vi.mocked(api.achievements.list).mockResolvedValue(tracked)
+    vi.mocked(api.achievements.health).mockResolvedValue(
+      health({
+        state: 'cannot-record',
+        reason: 'no-steam-emulator',
+        headline: 'This release does not save achievements',
+        detail: 'voices38 is in the game folder.',
+        steps: ['Add a Steam emulator yourself.'],
+        primary: 'emulatorReleases',
+        actions: ['emulatorReleases', 'openFolder', 'markSeveral'],
+        cracks: [{ id: 'voices38', label: 'voices38', platform: 'none', readable: false, file: 'D:\\x\\voices38.dll', note: 'Saves no achievements.' }]
+      })
+    )
+    const { container } = renderRouted(<AchievementsSection m={media} />)
+    const panel = await screen.findByRole('region', { name: 'This release does not save achievements' })
+    expect(within(panel).getByText('Add a Steam emulator yourself.')).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Open gbe_fork releases' }))
+    expect(api.app.openExternal).toHaveBeenCalledWith(expect.stringContaining('gbe_fork'))
+    await user.click(within(panel).getByRole('button', { name: 'Copy report' }))
+    expect(writeText).toHaveBeenCalledWith('NaviHUB achievement check: Persona 3 Reload')
+    expect(screen.getByRole('button', { name: /This release does not save achievements/ })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+    await expectNoAxeViolations(container)
+  })
+
+  it('stays closed when saving works, and opens from the status line', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(tracked)
+    vi.mocked(api.achievements.health).mockResolvedValue(health({}))
+    renderRouted(<AchievementsSection m={media} />)
+    const status = await screen.findByRole('button', { name: /Achievements are being saved/ })
+    expect(screen.queryByRole('region', { name: 'Achievements are being saved' })).not.toBeInTheDocument()
+    await user.click(status)
+    expect(screen.getByRole('region', { name: 'Achievements are being saved' })).toBeInTheDocument()
+  })
+
+  it('writes a missing list in one click', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(tracked)
+    vi.mocked(api.achievements.health).mockResolvedValue(
+      health({
+        state: 'cannot-record',
+        reason: 'list-missing',
+        headline: 'Achievements are being thrown away',
+        primary: 'writeList',
+        actions: ['writeList', 'markSeveral', 'openFolder'],
+        emulator: goldberg({ list: 'missing' })
+      })
+    )
+    vi.mocked(api.achievements.goldbergInstall).mockResolvedValue(goldberg({ list: 'complete', missing: 0 }))
+    renderRouted(<AchievementsSection m={media} />)
+    await user.click(await screen.findByRole('button', { name: 'Write the achievement list' }))
+    expect(api.achievements.goldbergInstall).toHaveBeenCalledWith(1)
+  })
+
+  it('offers name fixing only for rank-paired lists', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(tracked)
+    renderRouted(<AchievementsSection m={media} />)
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    expect(screen.getByRole('menuitem', { name: 'Change linked game' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Fix achievement names' })).not.toBeInTheDocument()
+  })
+
+  it('suggests the app id found in the game folder when setting up', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue({ ...tracked, tracking: null })
+    vi.mocked(api.achievements.health).mockResolvedValue(
+      health({
+        state: 'untracked',
+        reason: 'not-tracked',
+        headline: 'Not tracked yet',
+        detail: 'Pick the game’s Steam entry to get its achievement list.',
+        primary: 'setup',
+        actions: ['setup'],
+        provider: null,
+        providerGameId: null,
+        suggestion: { provider: 'steam', gameId: '2161700', why: 'From steam_appid.txt' }
+      })
+    )
+    renderRouted(<AchievementsSection m={media} />)
+    expect(await screen.findByText(/Found app id 2161700/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Track with Steam' }))
+    expect(screen.getByRole('textbox', { name: 'Or enter a Steam app id' })).toHaveValue('2161700')
   })
 })
 

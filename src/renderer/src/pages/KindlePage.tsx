@@ -124,7 +124,7 @@ export default function KindlePage() {
   const series = status?.series ?? []
 
   return (
-    <div>
+    <div className="mx-auto max-w-[1600px] p-6">
       <PageHeader
         title="Kindle"
         back={{ to: '/books', label: 'Books' }}

@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { qk } from '../lib/queryKeys'
-import { useDialog, useDebouncedValue } from '../lib/hooks'
+import { useDialog } from '../lib/hooks'
 import { toast, toastError } from '../lib/toast'
 import { Field } from './Field'
 import type { AchievementProvider, AchievementSetupResult } from '@shared/types'
@@ -15,16 +15,25 @@ import type { AchievementProvider, AchievementSetupResult } from '@shared/types'
 export default function AchievementSetupDialog({
   mediaId,
   provider,
+  initialId,
   onClose,
   onDone
 }: {
   mediaId: number
   provider: AchievementProvider
+  // A game id the tracking check found (steam_appid.txt), filled in for the
+  // user to confirm.
+  initialId?: string | null
   onClose: () => void
   onDone: (result: AchievementSetupResult) => void
 }) {
   const [busy, setBusy] = useState(false)
-  const [manualId, setManualId] = useState('')
+  const [manualId, setManualId] = useState(initialId ?? '')
+  // The tracking check may answer after the dialog opened; fill the id in then,
+  // unless the user already typed one.
+  useEffect(() => {
+    if (initialId) setManualId((prev) => prev || initialId)
+  }, [initialId])
   const inFlight = useRef(false)
   const close = (): void => {
     if (!inFlight.current) onClose()
@@ -116,7 +125,9 @@ export default function AchievementSetupDialog({
           </div>
           <p className="mt-1 text-xs text-gray-500">
             {provider === 'steam'
-              ? 'The number in the game’s Steam store URL.'
+              ? initialId
+                ? 'Filled in from the game folder’s steam_appid.txt. Use it if it matches the game.'
+                : 'The number in the game’s Steam store URL.'
               : 'The number in the game’s retroachievements.org URL.'}
           </p>
         </div>
@@ -140,75 +151,160 @@ function SteamPicker({
   busy: boolean
   onPick: (appid: string) => void
 }) {
-  const { data, isLoading, isError } = useQuery({
-    queryKey: qk.achievements.resolveSteam(mediaId),
-    queryFn: () => api.achievements.resolveSteam(mediaId)
+  // Opening the dialog reads only the locally linked app id. Steam is asked
+  // only after the user presses Search Steam.
+  const [searching, setSearching] = useState(false)
+  const local = useQuery({
+    queryKey: qk.achievements.resolveSteamLocal(mediaId),
+    queryFn: () => api.achievements.resolveSteam(mediaId, true)
   })
+  const search = useQuery({
+    queryKey: qk.achievements.resolveSteam(mediaId),
+    queryFn: () => api.achievements.resolveSteam(mediaId),
+    enabled: searching,
+    refetchOnWindowFocus: false
+  })
+  const data = searching && search.data ? search.data : local.data
 
-  if (isLoading) return <p className="text-sm text-gray-500">Looking this game up on Steam…</p>
-  if (isError) return <p className="text-sm text-gray-500">Steam search failed — enter an app id below.</p>
+  const searchButton = (
+    <button
+      className="btn"
+      onClick={() => (searching ? void search.refetch() : setSearching(true))}
+      disabled={busy || search.isFetching}
+    >
+      {search.isFetching ? 'Searching Steam…' : 'Search Steam'}
+    </button>
+  )
+
+  if (local.isLoading) return <p className="text-sm text-gray-500">Checking this game’s links…</p>
+  if (searching && search.isError && !local.data?.length) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-gray-500">Steam search failed — retry, or enter an app id below.</p>
+        <button className="btn" onClick={() => void search.refetch()} disabled={search.isFetching}>
+          Search Steam
+        </button>
+      </div>
+    )
+  }
   if (!data?.length) {
-    return <p className="text-sm text-gray-500">Steam has no match for this title — enter an app id below.</p>
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-gray-500">
+          {searching && search.data
+            ? 'Steam has no match for this title — enter an app id below.'
+            : 'Not linked to a Steam app yet. Search Steam for this title, or enter an app id below.'}
+        </p>
+        {searchButton}
+      </div>
+    )
   }
 
   return (
-    <ul className="space-y-1 max-h-80 overflow-y-auto">
-      {data.map((c) => (
-        <li key={c.appid}>
-          <button
-            className="w-full text-left flex items-center gap-3 rounded px-2 py-2 hover:bg-base-700/60 disabled:opacity-50"
-            disabled={busy}
-            onClick={() => onPick(c.appid)}
-          >
-            {c.coverUrl ? (
-              <img src={c.coverUrl} alt="" className="h-10 w-20 rounded object-cover shrink-0" />
-            ) : (
-              <span className="h-10 w-20 rounded bg-base-700 shrink-0" />
-            )}
-            <span className="min-w-0">
-              <span className="block truncate">{c.name}</span>
-              <span className="block text-xs text-gray-500">
-                App {c.appid}
-                {c.exact ? ' · already linked to this title' : ''}
+    <>
+      <ul className="space-y-1 max-h-80 overflow-y-auto">
+        {data.map((c) => (
+          <li key={c.appid}>
+            <button
+              className="w-full text-left flex items-center gap-3 rounded px-2 py-2 hover:bg-base-700/60 disabled:opacity-50"
+              disabled={busy}
+              onClick={() => onPick(c.appid)}
+            >
+              {c.coverUrl ? (
+                <img src={c.coverUrl} alt="" className="h-10 w-20 rounded object-cover shrink-0" />
+              ) : (
+                <span className="h-10 w-20 rounded bg-base-700 shrink-0" />
+              )}
+              <span className="min-w-0">
+                <span className="block truncate">{c.name}</span>
+                <span className="block text-xs text-gray-500">
+                  App {c.appid}
+                  {c.exact ? ' · already linked to this title' : ''}
+                </span>
               </span>
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!(searching && search.data) && <div className="mt-3">{searchButton}</div>}
+    </>
   )
 }
 
 function RaPicker({ busy, onPick }: { busy: boolean; onPick: (gameId: string) => void }) {
   const [consoleId, setConsoleId] = useState('')
   const [query, setQuery] = useState('')
-  const debounced = useDebouncedValue(query, 400)
+  // Nothing is requested until a button is pressed: Load systems fetches the
+  // console list, Search runs the title search for the terms as they were
+  // when it was pressed.
+  const [loadSystems, setLoadSystems] = useState(false)
+  const [submitted, setSubmitted] = useState<{ query: string; consoleId: string } | null>(null)
 
-  const { data: consoles, isError: consolesFailed } = useQuery({
+  const {
+    data: consoles,
+    isError: consolesFailed,
+    isFetching: loadingConsoles,
+    refetch: refetchConsoles
+  } = useQuery({
     queryKey: qk.achievements.raConsoles,
     queryFn: () => api.achievements.raConsoles(),
+    enabled: loadSystems,
     // The console list never changes within a session.
-    staleTime: Infinity
+    staleTime: Infinity,
+    refetchOnWindowFocus: false
   })
 
-  const { data: results, isFetching } = useQuery({
-    queryKey: qk.achievements.raSearch(debounced, consoleId),
-    queryFn: () => api.achievements.raSearch(debounced, consoleId),
-    enabled: !!consoleId && debounced.trim().length > 1
+  const {
+    data: results,
+    isFetching,
+    refetch: refetchResults
+  } = useQuery({
+    queryKey: qk.achievements.raSearch(submitted?.query ?? '', submitted?.consoleId ?? ''),
+    queryFn: () => api.achievements.raSearch(submitted!.query, submitted!.consoleId),
+    enabled: !!submitted,
+    refetchOnWindowFocus: false
   })
 
-  if (consolesFailed) {
+  const canSearch = !!consoleId && query.trim().length > 1
+  function search(): void {
+    if (!canSearch) return
+    const next = { query: query.trim(), consoleId }
+    if (submitted && submitted.query === next.query && submitted.consoleId === next.consoleId) {
+      void refetchResults()
+    } else {
+      setSubmitted(next)
+    }
+  }
+
+  if (!consoles) {
     return (
-      <p className="text-sm text-gray-500">
-        Could not reach RetroAchievements. Check your username and API key in Settings, or enter a
-        game id below.
-      </p>
+      <div className="space-y-2">
+        {consolesFailed && !loadingConsoles && (
+          <p className="text-sm text-gray-500">
+            Could not reach RetroAchievements. Check your username and API key in Settings, or
+            enter a game id below.
+          </p>
+        )}
+        <button
+          className="btn"
+          disabled={loadingConsoles}
+          onClick={() => (loadSystems ? void refetchConsoles() : setLoadSystems(true))}
+        >
+          {loadingConsoles ? 'Loading systems…' : 'Load systems'}
+        </button>
+      </div>
     )
   }
 
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)] sm:items-end">
+      <form
+        className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)_auto] sm:items-end"
+        onSubmit={(e) => {
+          e.preventDefault()
+          search()
+        }}
+      >
         <Field label="System">
           <select
             className="input mt-1 w-full"
@@ -216,7 +312,7 @@ function RaPicker({ busy, onPick }: { busy: boolean; onPick: (gameId: string) =>
             onChange={(e) => setConsoleId(e.target.value)}
           >
             <option value="">Pick a system…</option>
-            {(consoles ?? []).map((c) => (
+            {consoles.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
@@ -232,7 +328,10 @@ function RaPicker({ busy, onPick }: { busy: boolean; onPick: (gameId: string) =>
             disabled={!consoleId}
           />
         </Field>
-      </div>
+        <button type="submit" className="btn" disabled={!canSearch || isFetching}>
+          Search
+        </button>
+      </form>
 
       {/* RA has no free-text search endpoint, so this pulls the system's whole
           game list once and filters it here — worth saying, because the first

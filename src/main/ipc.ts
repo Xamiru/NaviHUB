@@ -98,6 +98,7 @@ import * as gamebanana from './gamebanana'
 import * as mods from './mods'
 import * as gameSessionRepo from './repos/gameSessionRepo'
 import * as achievements from './achievements'
+import * as achievementHealth from './achievementHealth'
 import * as achievementWatcher from './achievementWatcher'
 import * as achievementRepo from './repos/achievementRepo'
 import * as goldbergInstall from './goldbergInstall'
@@ -485,8 +486,8 @@ export function registerIpc(): void {
   // RetroAchievements account. Setup/refresh run inside withActivity so the
   // import pill covers the icon downloads.
   ipcMain.handle('achievements:list', (_e, mediaId) => achievementRepo.listPayload(mediaId))
-  ipcMain.handle('achievements:resolveSteam', (_e, mediaId) =>
-    achievements.resolveSteamCandidates(mediaId)
+  ipcMain.handle('achievements:resolveSteam', (_e, mediaId, localOnly) =>
+    achievements.resolveSteamCandidates(mediaId, localOnly === true)
   )
   ipcMain.handle('achievements:setupSteam', (_e, mediaId, appid) =>
     withActivity('Fetching achievements', () => achievements.fetchSteamSchema(mediaId, appid))
@@ -516,6 +517,10 @@ export function registerIpc(): void {
     achievementRepo.swapNames(firstId, secondId)
   )
   ipcMain.handle('achievements:launchCheck', (_e, mediaId) => achievements.launchCheck(mediaId))
+  ipcMain.handle('achievements:health', (_e, mediaId) => achievementHealth.checkHealth(mediaId))
+  ipcMain.handle('achievements:openGameFolder', (_e, mediaId) =>
+    achievementHealth.openGameFolder(mediaId)
+  )
   ipcMain.handle('achievements:goldbergState', (_e, mediaId) =>
     goldbergInstall.goldbergState(mediaId)
   )
@@ -1067,6 +1072,9 @@ export function registerIpc(): void {
   ipcMain.handle('themes:fetchVideos', (_e, themeId) => themeVideos.fetchForTheme(themeId))
   ipcMain.handle('themes:saveVideo', (_e, videoId) => themeVideos.save(videoId))
   ipcMain.handle('themes:removeSavedVideo', (_e, videoId) => themeVideos.removeSaved(videoId))
+  ipcMain.handle('themes:streamVideo', (_e, videoId) => themeVideos.stream(videoId))
+  ipcMain.handle('themes:stopVideoStream', (_e, videoId) => themeVideos.stopStream(videoId))
+  ipcMain.handle('themes:videoJob', (_e, videoId) => themeVideos.jobStatus(videoId))
 
   // ---- pictures (wallpapers + fan art) ----
   ipcMain.handle('pictures:list', (_e, mediaId, kind) => pictures.listImages(mediaId, kind))

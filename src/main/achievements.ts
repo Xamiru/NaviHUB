@@ -81,7 +81,11 @@ async function webApiGet(path: string, params: Record<string, string>): Promise<
 // game (media_external_link). Everything else (RAWG/IGDB rows, hand-added
 // titles) gets storefront search results to pick from — the same keyless
 // endpoint the games importer uses.
-export async function resolveSteamCandidates(mediaId: number): Promise<SteamAppCandidate[]> {
+export async function resolveSteamCandidates(
+  mediaId: number,
+  // true = only the locally linked app id, no storefront request.
+  localOnly = false
+): Promise<SteamAppCandidate[]> {
   const row = getSqlite()
     .prepare('SELECT title, external_source, external_id FROM media_item WHERE id = ?')
     .get(mediaId) as
@@ -93,6 +97,7 @@ export async function resolveSteamCandidates(mediaId: number): Promise<SteamAppC
   // A RAWG-era or catalog game may know its Steam app through its links.
   const appid = row.external_source === 'steam' && row.external_id ? row.external_id : links.linkedId(mediaId, 'steam')
   if (appid) out.push({ appid, name: row.title, coverUrl: null, exact: true })
+  if (localOnly) return out
   let found
   try {
     found = await steamSearch(row.title)
@@ -435,7 +440,7 @@ export async function refresh(mediaId: number): Promise<AchievementSetupResult> 
   return fetchRaGame(mediaId, tracking.providerGameId)
 }
 
-// The retroactive sweep on its own, for the "Import from emulator files"
+// The retroactive sweep on its own, for the "Read save files now"
 // button. Returns the counts so the UI can say what it found.
 export function sweepEmuFiles(mediaId: number): EmuImportResult {
   return importEmuUnlocks(mediaId)

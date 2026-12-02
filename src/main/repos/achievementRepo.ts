@@ -378,6 +378,47 @@ export function summaryFor(mediaId: number): AchievementSummary {
   return { unlocked: r.unlocked, total: r.total, points: r.has_points ? r.pts : null }
 }
 
+// The database half of the tracking check (achievementHealth.ts): the title,
+// how it launches, its last play session and its newest unlock. All seeks on
+// indexed media_id columns.
+export function healthRow(mediaId: number): {
+  title: string
+  exePath: string | null
+  hasRom: boolean
+  lastSession: { startedAt: string; endedAt: string } | null
+  lastUnlockAt: string | null
+} | null {
+  const db = getSqlite()
+  const m = db
+    .prepare(
+      `SELECT title, exe_path,
+              EXISTS (SELECT 1 FROM game_rom r WHERE r.media_id = m.id) AS has_rom
+         FROM media_item m WHERE m.id = ?`
+    )
+    .get(mediaId) as { title: string; exe_path: string | null; has_rom: number } | undefined
+  if (!m) return null
+  const s = db
+    .prepare(
+      `SELECT started_at, ended_at FROM game_session
+        WHERE media_id = ? ORDER BY started_at DESC LIMIT 1`
+    )
+    .get(mediaId) as { started_at: string; ended_at: string } | undefined
+  const u = db
+    .prepare(
+      `SELECT MAX(u.unlocked_at) AS at FROM achievement a
+         JOIN achievement_unlock u ON u.achievement_id = a.id
+        WHERE a.media_id = ?`
+    )
+    .get(mediaId) as { at: string | null }
+  return {
+    title: m.title,
+    exePath: m.exe_path,
+    hasRom: !!m.has_rom,
+    lastSession: s ? { startedAt: s.started_at, endedAt: s.ended_at } : null,
+    lastUnlockAt: u.at
+  }
+}
+
 export function listPayload(mediaId: number): AchievementListPayload {
   return {
     eligible: isEligible(mediaId),

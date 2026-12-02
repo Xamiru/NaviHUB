@@ -78,6 +78,17 @@ function expandGlob(candidate: EmuCandidate, io: EmuFileIO): EmuCandidate[] {
   }))
 }
 
+// Every candidate file for this appid, globs expanded, whether or not it
+// exists — the tracking check reports each one.
+export function allUnlockCandidates(
+  appid: string,
+  exeDir: string | null,
+  io: EmuFileIO = nodeFileIO,
+  env: EmuEnv = windowsEnv()
+): EmuCandidate[] {
+  return candidateUnlockPaths(appid, env, exeDir).flatMap((c) => (c.glob ? expandGlob(c, io) : [c]))
+}
+
 // The candidate files that exist on this machine right now.
 export function existingUnlockFiles(
   appid: string,

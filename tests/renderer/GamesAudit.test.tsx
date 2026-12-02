@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import FranchisesPage from '../../src/renderer/src/pages/FranchisesPage'
 import FranchisePage from '../../src/renderer/src/pages/FranchisePage'
 import GoldbergWizardDialog from '../../src/renderer/src/components/GoldbergWizardDialog'
+import { FRANCHISES } from '../../src/shared/franchises'
 
 const { listGames, settingsAll, goldbergState, goldbergInstall } = vi.hoisted(() => ({
   listGames: vi.fn(),
@@ -19,7 +20,9 @@ vi.mock('../../src/renderer/src/lib/api', () => ({
     media: { list: (...args: unknown[]) => listGames(...args) },
     settings: { all: () => settingsAll() },
     franchise: {
-      heroMap: async () => ({}),
+      // Every hero cached: nothing remote is ever shown before Download artwork.
+      heroMap: async () =>
+        Object.fromEntries(FRANCHISES.map((f) => [f.id, `media/dl-${f.id}.jpg`])),
       ensureHeroes: async () => ({ started: false }),
       artMap: async () => ({}),
       ensureArt: async () => ({ started: false }),
@@ -83,7 +86,11 @@ describe('Games audit regressions', () => {
     await waitFor(() => expect(screen.getAllByText(/Owned 0/).length).toBeGreaterThan(0))
     const heroes = container.querySelectorAll('a[href^="/franchises/"] img')
     expect(heroes.length).toBeGreaterThan(0)
-    fireEvent.error(heroes[0])
+    // The thumbnail fails, then the full file: the card shows its tinted panel.
+    const card = heroes[0].closest('a')!
+    fireEvent.error(card.querySelector('img')!)
+    fireEvent.error(card.querySelector('img')!)
+    expect(card.querySelector('img')).toBeNull()
     expect(container.querySelectorAll('a[href^="/franchises/"] img')).toHaveLength(heroes.length - 1)
   })
 

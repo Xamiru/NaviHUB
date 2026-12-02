@@ -467,6 +467,17 @@ export interface ThemeVideo {
   filePath: string | null // the copy saved for offline use
 }
 
+// A theme video's one fetch, shared by Stream and Download (themeVideos.ts).
+// 'ready' is a complete stream held for the player until Download keeps it or
+// the app quits; `keep` says Download was pressed.
+export interface ThemeVideoJob {
+  state: 'idle' | 'fetching' | 'ready' | 'saved' | 'failed'
+  written: number
+  total: number // 0 while unknown
+  keep: boolean
+  error: string | null
+}
+
 // ---- Theme song library (/anime/songs) ----
 // One song flattened with the anime it belongs to, for the cross-library Songs
 // page. Shaped like QuizSong (the quiz's own pool) plus the personal favorite
@@ -1971,6 +1982,91 @@ export interface AchievementLaunchCheck {
   total: number
   // The steam_settings folder that was found (incomplete) or expected (missing).
   dir: string | null
+}
+
+// The tracking check (achievements:health): a read-only look at the game
+// folder and every save file the emulator table names, turned into one
+// verdict the user can act on. Three honest states for a tracked game:
+// 'confirmed' (a save file exists and reads), 'unproven' (everything needed
+// is in place but nothing has been saved yet — a session without unlocks is
+// normal), 'cannot-record' (something blocks saving). 'untracked' is the
+// setup case.
+export type AchievementHealthState = 'confirmed' | 'unproven' | 'cannot-record' | 'untracked'
+export type AchievementHealthReason =
+  | 'saving' // a save file reads
+  | 'save-stale' // an old save file, and the folder shows no working emulator
+  | 'waiting' // emulator and list in place, no save file yet
+  | 'ra' // RetroAchievements, credentials present
+  | 'not-tracked'
+  | 'no-exe'
+  | 'folder-missing' // the linked exe's folder is gone or unreadable
+  | 'no-achievements' // tracked, but the set is empty
+  | 'no-steam-emulator' // no Steam emulator in the game folder
+  | 'unknown-steam-dll' // a steam_api DLL NaviHUB does not recognise
+  | 'other-platform' // an Epic / GOG / Ubisoft / EA / GFWL release
+  | 'list-missing'
+  | 'list-incomplete'
+  | 'save-unreadable'
+  | 'ra-credentials'
+export type AchievementHealthAction =
+  | 'setup'
+  | 'writeList'
+  | 'readSaves'
+  | 'changeLink'
+  | 'markSeveral'
+  | 'openFolder'
+  | 'openKeys'
+  | 'refetch'
+  | 'playtimeTab'
+  | 'emulatorReleases'
+
+// A file in the game folder that names the release's crack or platform
+// (achievementHealthCore.CRACK_MARKERS).
+export interface AchievementCrackHit {
+  id: string
+  label: string
+  platform: 'steam' | 'epic' | 'gog' | 'ubisoft' | 'ea' | 'gfwl' | 'none'
+  // NaviHUB reads the achievements this crack saves.
+  readable: boolean
+  file: string // full path
+  note: string
+}
+
+export interface AchievementSaveFile {
+  emu: string
+  path: string
+  status: 'missing' | 'unreadable' | 'unparsable' | 'empty' | 'ok'
+  error: string | null // the OS error code for 'unreadable'
+  sizeBytes: number | null
+  modifiedAt: string | null // UTC ISO
+  earned: number
+}
+
+export interface AchievementHealth {
+  state: AchievementHealthState
+  reason: AchievementHealthReason
+  headline: string
+  detail: string
+  steps: string[]
+  primary: AchievementHealthAction | null
+  actions: AchievementHealthAction[]
+  provider: AchievementProvider | null
+  providerGameId: string | null
+  total: number
+  earned: number
+  exeDir: string | null
+  // The folder the emulator DLL sits in, or the exe folder; Open folder opens it.
+  gameDir: string | null
+  folderFiles: { dir: string; name: string; isDir: boolean; sizeBytes: number | null }[]
+  cracks: AchievementCrackHit[]
+  emulator: GoldbergState | null
+  saveFiles: AchievementSaveFile[]
+  lastSession: { startedAt: string; endedAt: string } | null
+  lastUnlockAt: string | null
+  // An untracked title's likely route, from steam_appid.txt or an emulated launch.
+  suggestion: { provider: AchievementProvider; gameId: string | null; why: string } | null
+  // Everything above as plain text, for Copy report.
+  report: string
 }
 
 // One unlock as it happened, for the popup + the global feed.

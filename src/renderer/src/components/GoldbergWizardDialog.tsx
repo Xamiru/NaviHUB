@@ -15,7 +15,7 @@ import Dialog from './Dialog'
 // games break when the DLL is replaced, with the manual steps behind a
 // disclosure for an unprotected one.
 
-const GBE_RELEASES = 'https://github.com/Detanup01/gbe_fork/releases'
+export const GBE_RELEASES = 'https://github.com/Detanup01/gbe_fork/releases'
 
 function listSummary(state: GoldbergState): string {
   if (state.list === 'complete') return `The achievement list is in place (${state.total} achievements).`
@@ -97,11 +97,11 @@ export default function GoldbergWizardDialog({
       <div className="mb-4 flex items-start justify-between gap-4">
         <div>
           <h2 id="goldberg-setup-title" className="text-lg font-medium">
-            Set up achievement saving
+            Achievement list
           </h2>
           <p id="goldberg-setup-help" className="mt-1 text-sm text-gray-400">
-            The Goldberg emulator saves an achievement only if the game folder lists it. NaviHUB
-            writes that list for you and keeps a backup of the game's own.
+            The game’s Steam emulator (gbe_fork) saves an achievement only if this list names it.
+            NaviHUB writes the list and keeps a backup of the release’s own.
           </p>
         </div>
         <button className="btn-ghost" onClick={close} disabled={busy} aria-label="Close" title="Close">
@@ -131,30 +131,28 @@ export default function GoldbergWizardDialog({
 
           {state.emulator === 'none' && (
             <p className="text-gray-300">
-              There is no steam_api64.dll or steam_api.dll next to this game's executable, so
-              Goldberg cannot be set up here. Mark achievements by hand instead, or save the
-              config to a folder and place it yourself.
+              There is no Steam emulator next to this game’s executable, so there is no list to
+              write. The tracking check on the Achievements tab explains what to do.
             </p>
           )}
 
           {state.emulator === 'other' && (
             <>
               <p className="text-gray-300">
-                This game's {state.dllName} is not Goldberg, and no Goldberg loader was found beside
-                it, so there is no achievement list for NaviHUB to write.
+                This game’s {state.dllName} is not an emulator NaviHUB recognises, so there is no
+                achievement list for NaviHUB to write.
               </p>
               <p className="text-signal-caution">
                 Keep the game's own {state.dllName}. A game protected by Denuvo or another DRM
                 beyond Steam's own stops launching when that file is replaced.
               </p>
               <p className="text-gray-400">
-                Mark achievements by hand on the Achievements tab instead. If the game's release
-                ships its own Steam emulator, Import from emulator files there can read its
-                unlocks.
+                Mark achievements by hand on the Achievements tab instead. If the release ships
+                its own Steam emulator, Read save files now there can read its unlocks.
               </p>
               <details className="rounded border border-base-700 px-3 py-2">
                 <summary className="cursor-pointer text-gray-300">
-                  Only for a game with no protection: swap in Goldberg by hand
+                  Only for a game with no protection: swap in gbe_fork by hand
                 </summary>
                 <ol className="mt-2 list-decimal space-y-2 pl-5 text-gray-400">
                   <li>
@@ -227,13 +225,20 @@ export default function GoldbergWizardDialog({
                 Restore the original list
               </button>
             )}
-            <button className="btn-ghost text-xs" disabled={busy} onClick={() => void saveElsewhere()}>
-              Save the config to a folder instead…
-            </button>
             <button className="btn-ghost ml-auto" onClick={close} disabled={busy}>
               {done ? 'Done' : 'Not now'}
             </button>
           </div>
+          <details className="text-xs text-gray-400">
+            <summary className="cursor-pointer">Advanced</summary>
+            <p className="mt-2">
+              Writes the list and icons into a folder you pick instead of the game folder, to copy
+              in yourself.
+            </p>
+            <button className="btn-ghost mt-2 text-xs" disabled={busy} onClick={() => void saveElsewhere()}>
+              Save the list to a folder…
+            </button>
+          </details>
         </div>
       )}
     </Dialog>

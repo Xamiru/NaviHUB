@@ -24,7 +24,8 @@ Custom privileged `navimg://` protocol serves everything (images, audio, manga p
 | `ttscache/…` | always `userData/ttscache` — content-addressed Open JTalk voice clips (`src/main/tts/`), regenerable and deliberately outside `jpaudio/` so library backups never carry them. The voice pack itself is `userData/openjtalk/`, which nothing serves |
 | `videocache/…` | always `userData/videocache` — extracted subtitle tracks + legacy converted copies |
 | `thumb/<w>/…` | generated cover thumbnails (`userData/thumbs`, `src/main/thumbs.ts`) — disk-cached downscaled JPEG of a stored image (PNG when the source has transparency, so crests and logos keep their background), built on first request from `media/` or `pictures/` (`THUMB_SOURCE_PREFIXES`; `pictures/` names are reusable, so their cache key includes mtime and size); small cover slots and the Gallery use `CoverImage thumbWidth` so grids don't decode full-resolution sources. Missing/undecodable source 404s and the `<img>` falls back to the original |
-| `open/<token>` | the ONE stateful branch — a process-lifetime `Map<token, absPath>` for "open any file" |
+| `open/<token>` | a stateful branch — a process-lifetime `Map<token, absPath>` for "open any file" |
+| `themestream/<videoId>` | stateful — a theme video the user pressed Stream or Download on, read from its growing partial while the fetch runs (`themeVideos.streamRequest`), then its saved `audio/theme-videos/` file |
 
 `slideshow.dir` (default `<pictures.dir>/Slideshow`) is deliberately **absent from that table**: it holds flat COPIES of Art-tab images for the Windows desktop slideshow and nothing in the app ever displays them, so it needs no prefix and no `absoluteMediaPath` branch.
 

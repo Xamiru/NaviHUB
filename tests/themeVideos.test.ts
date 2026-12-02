@@ -8,7 +8,7 @@ import type { ThemeVideo } from '../src/shared/types'
 
 let db: Database.Database
 let root: string
-let respond: () => Response
+let respond: (init?: { headers?: Record<string, string> }) => Response
 const fetched: string[] = []
 
 vi.mock('../src/main/db/connection', () => ({ getSqlite: () => db }))
@@ -19,9 +19,9 @@ vi.mock('../src/main/files', () => ({
 vi.mock('../src/main/progress', () => ({ updateActivity: () => {} }))
 vi.mock('../src/main/http', () => ({
   MAX_API_RESPONSE_BYTES: 1,
-  fetchWithRetry: async (url: string) => {
+  fetchWithRetry: async (url: string, init?: { headers?: Record<string, string> }) => {
     fetched.push(url)
-    return respond()
+    return respond(init)
   }
 }))
 
@@ -70,7 +70,40 @@ beforeEach(() => {
       .run(mediaId).lastInsertRowid
   )
 })
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(async () => {
+  themeVideos.__resetJobs()
+  await tick()
+  rmSync(root, { recursive: true, force: true })
+})
+
+const tick = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms))
+// A response whose body arrives when the test says so.
+function held(total = WEBM.length): {
+  response: Response
+  push: (b: Buffer) => void
+  end: () => void
+  fail: () => void
+} {
+  let ctrl!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      ctrl = c
+    }
+  })
+  return {
+    response: new Response(body, { headers: { 'content-length': String(total) } }),
+    push: (b) => ctrl.enqueue(new Uint8Array(b)),
+    end: () => ctrl.close(),
+    fail: () => ctrl.error(new Error('connection reset'))
+  }
+}
+async function waitState(state: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (themeVideos.jobStatus(videoId).state === state) return
+    await tick(10)
+  }
+  throw new Error(`never reached ${state}: ${themeVideos.jobStatus(videoId).state}`)
+}
 
 const path = (): string | null =>
   db.prepare('SELECT file_path FROM theme_video WHERE id=?').pluck().get(videoId) as string | null
@@ -185,8 +218,177 @@ describe('saving a theme video', () => {
   })
 })
 
+describe('streaming a theme video', () => {
+  it('holds a finished stream without saving it, and Download keeps it with no second fetch', async () => {
+    themeVideos.stream(videoId)
+    await waitState('ready')
+    expect(path()).toBeNull()
+    expect(folder()).toHaveLength(1)
+    expect(folder()[0]).toMatch(/\.webm\.part-/)
+    // Closing the dialog leaves a finished stream for a later Download.
+    themeVideos.stopStream(videoId)
+    await tick()
+    expect(themeVideos.jobStatus(videoId).state).toBe('ready')
+    const saved = await themeVideos.save(videoId)
+    expect(saved.filePath).toBe('audio/theme-videos/Re ZERO OP1 - Redo [777].webm')
+    expect(folder()).toEqual(['Re ZERO OP1 - Redo [777].webm'])
+    expect(readFileSync(join(root, saved.filePath!))).toEqual(WEBM)
+    expect(fetched).toHaveLength(1)
+    expect(themeVideos.jobStatus(videoId).state).toBe('saved')
+  })
+
+  it('keeps a stream that Download joined while it was still fetching', async () => {
+    const r = held()
+    respond = () => r.response
+    themeVideos.stream(videoId)
+    await tick()
+    const saving = themeVideos.save(videoId)
+    expect(themeVideos.jobStatus(videoId).keep).toBe(true)
+    themeVideos.stopStream(videoId) // a kept fetch goes on
+    r.push(WEBM)
+    r.end()
+    expect((await saving).filePath).toBeTruthy()
+    expect(fetched).toHaveLength(1)
+  })
+
+  it('stops an unfinished stream nobody kept and deletes its partial', async () => {
+    const r = held()
+    respond = () => r.response
+    themeVideos.stream(videoId)
+    r.push(WEBM.subarray(0, 10))
+    await tick()
+    expect(folder()).toHaveLength(1)
+    themeVideos.stopStream(videoId)
+    await waitState('idle')
+    expect(folder()).toEqual([])
+    expect(path()).toBeNull()
+  })
+
+  it('deletes a held stream at quit', async () => {
+    themeVideos.stream(videoId)
+    await waitState('ready')
+    themeVideos.cancelThemeVideoSaves()
+    await waitState('idle')
+    expect(folder()).toEqual([])
+    expect(path()).toBeNull()
+  })
+
+  it('reports a failed stream until the next press', async () => {
+    respond = () => new Response('no', { status: 503 })
+    themeVideos.stream(videoId)
+    await waitState('failed')
+    expect(themeVideos.jobStatus(videoId).error).toMatch(/503/)
+    respond = () => ok()
+    themeVideos.stream(videoId)
+    await waitState('ready')
+  })
+
+  it('does not fetch a video that is already saved', async () => {
+    await themeVideos.save(videoId)
+    expect(themeVideos.stream(videoId).state).toBe('saved')
+    expect(fetched).toHaveLength(1)
+  })
+})
+
+describe('the player reading a stream', () => {
+  const req = (range?: string): Request =>
+    new Request('navimg://themestream/1', { headers: range ? { range } : {} })
+
+  it('serves the bytes as they arrive, then the saved file once kept', async () => {
+    const r = held()
+    respond = () => r.response
+    themeVideos.stream(videoId)
+    const res = (await themeVideos.streamRequest(videoId, req('bytes=0-'))) as Response
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-range')).toBe(`bytes 0-${WEBM.length - 1}/${WEBM.length}`)
+    const body = res.arrayBuffer()
+    r.push(WEBM.subarray(0, 20))
+    await tick()
+    r.push(WEBM.subarray(20))
+    r.end()
+    expect(Buffer.from(await body)).toEqual(WEBM)
+    await themeVideos.save(videoId)
+    expect(await themeVideos.streamRequest(videoId, req())).toBe(
+      'audio/theme-videos/Re ZERO OP1 - Redo [777].webm'
+    )
+  })
+
+  it('keeps reading when Download turns the partial into the saved file', async () => {
+    const big = Buffer.concat([WEBM, Buffer.alloc(600_000, 3)])
+    respond = () => ok(big)
+    themeVideos.stream(videoId)
+    await waitState('ready')
+    const res = (await themeVideos.streamRequest(videoId, req())) as Response
+    const reader = res.body!.getReader()
+    const first = await reader.read()
+    expect(first.value!.length).toBeLessThan(big.length)
+    await themeVideos.save(videoId)
+    expect(folder()).toEqual(['Re ZERO OP1 - Redo [777].webm'])
+    // The reader started on the partial and finishes on the renamed file.
+    const parts = [Buffer.from(first.value!)]
+    for (let r = await reader.read(); !r.done; r = await reader.read()) parts.push(Buffer.from(r.value))
+    expect(Buffer.concat(parts)).toEqual(big)
+    expect(fetched).toHaveLength(1)
+  })
+
+  it('ends a response when its stream is stopped', async () => {
+    const r = held()
+    respond = () => r.response
+    themeVideos.stream(videoId)
+    const res = (await themeVideos.streamRequest(videoId, req())) as Response
+    const body = res.arrayBuffer()
+    r.push(WEBM.subarray(0, 10))
+    await tick()
+    themeVideos.stopStream(videoId)
+    await expect(body).rejects.toThrow()
+  })
+
+  it('ends a response when the connection drops mid-stream', async () => {
+    const r = held()
+    respond = () => r.response
+    themeVideos.stream(videoId)
+    r.push(WEBM.subarray(0, 20))
+    await tick()
+    const res = (await themeVideos.streamRequest(videoId, req())) as Response
+    const body = res.arrayBuffer()
+    r.fail()
+    await expect(body).rejects.toThrow()
+    expect(themeVideos.jobStatus(videoId).state).toBe('failed')
+    expect(folder()).toEqual([])
+  })
+
+  it('fetches the end of the file on its own while the download has not reached it', async () => {
+    const total = 4 * 1024 * 1024
+    const r = held(total)
+    const tail = Buffer.alloc(100, 9)
+    const asked: string[] = []
+    respond = (init) => {
+      const range = init?.headers?.range
+      if (!range) return r.response
+      asked.push(range)
+      return new Response(new Uint8Array(tail), {
+        status: 206,
+        headers: { 'content-range': `bytes ${total - 100}-${total - 1}/${total}` }
+      })
+    }
+    themeVideos.stream(videoId)
+    const res = (await themeVideos.streamRequest(videoId, req(`bytes=${total - 100}-`))) as Response
+    expect(res.headers.get('content-range')).toBe(`bytes ${total - 100}-${total - 1}/${total}`)
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(tail)
+    expect(asked).toEqual([`bytes=${total - 100}-${total - 1}`])
+    expect(fetched).toEqual([
+      'https://v.animethemes.moe/ReZero-OP1.webm',
+      'https://v.animethemes.moe/ReZero-OP1.webm'
+    ])
+  })
+
+  it('has nothing to play with no fetch and no saved copy', async () => {
+    expect(await themeVideos.streamRequest(videoId, req())).toBeNull()
+  })
+})
+
 describe('a saved copy', () => {
-  it('is deleted on request and streams again', async () => {
+  it('is deleted on request and can be fetched again', async () => {
     await themeVideos.save(videoId)
     await themeVideos.removeSaved(videoId)
     expect(folder()).toEqual([])
@@ -194,7 +396,7 @@ describe('a saved copy', () => {
     await themeVideos.removeSaved(videoId) // nothing left to do
   })
 
-  it('that is missing on disk streams, and keeps its path for when it returns', async () => {
+  it('that is missing on disk shows as not saved, and keeps its path for when it returns', async () => {
     const { filePath } = await themeVideos.save(videoId)
     rmSync(join(root, filePath!))
     expect(themeVideos.list(themeId)[0].filePath).toBeNull()

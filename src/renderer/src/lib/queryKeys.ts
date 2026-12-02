@@ -212,7 +212,8 @@ export const qk = {
     list: (filter: ThemeSongFilter) => ['themes', 'list', filter] as const,
     counts: ['themes', 'counts'] as const,
     favorite: (themeId: number) => ['themes', 'favorite', themeId] as const,
-    videos: (themeId: number) => ['themes', 'videos', themeId] as const
+    videos: (themeId: number) => ['themes', 'videos', themeId] as const,
+    videoJob: (videoId: number) => ['themes', 'videoJob', videoId] as const
   },
   torrents: {
     // Jackett searches only — results are ephemeral, nothing invalidates this
@@ -614,7 +615,10 @@ export const qk = {
     recent: (limit: number) => ['achievements', 'recent', limit] as const,
     cardSummaries: ['achievements', 'cardSummaries'] as const,
     resolveSteam: (mediaId: number) => ['achievements', 'resolveSteam', mediaId] as const,
+    resolveSteamLocal: (mediaId: number) =>
+      ['achievements', 'resolveSteam', mediaId, 'local'] as const,
     goldberg: (mediaId: number) => ['achievements', 'goldberg', mediaId] as const,
+    health: (mediaId: number) => ['achievements', 'health', mediaId] as const,
     raConsoles: ['achievements', 'raConsoles'] as const,
     raSearch: (query: string, consoleId: string) =>
       ['achievements', 'raSearch', query, consoleId] as const

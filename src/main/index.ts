@@ -43,7 +43,7 @@ import { startFileSink, stopFileSink } from './logFile'
 import { settleAllOnQuit as settleAllTasksOnQuit } from './tasks'
 import { cancelActiveFootballSync } from './football/sync'
 import { cancelHistoryJobs } from './history/historyJobs'
-import { cancelThemeVideoSaves } from './themeVideos'
+import { cancelThemeVideoSaves, streamRequest as themeVideoStreamRequest } from './themeVideos'
 import { cancelModJobs } from './mods'
 import { cancelKindleJobs } from './kindle/kindle'
 import { cancelRomScan } from './romScan'
@@ -250,7 +250,17 @@ app.whenReady().then(async () => {
     new Response('Not found', { status: 404, headers: { 'access-control-allow-origin': '*' } })
   protocol.handle('navimg', async (request) => {
     const url = new URL(request.url)
-    const relPath = decodeURIComponent(url.host + url.pathname)
+    let relPath = decodeURIComponent(url.host + url.pathname)
+    // navimg://themestream/<videoId> -> a theme video the user pressed Stream or
+    // Download on, read as it downloads (themeVideos.ts). Once kept, its saved
+    // file is served like any other.
+    const themeStream = /^themestream\/(\d+)$/.exec(relPath)
+    if (themeStream) {
+      const served = await themeVideoStreamRequest(Number(themeStream[1]), request)
+      if (served == null) return notFound()
+      if (typeof served !== 'string') return served
+      relPath = served
+    }
     // Entry streaming is limited to the prefixes that can legitimately hold a
     // container: the manga and books libraries, and a file the OS handed us via
     // "open with" (open/<token>.cbz — the token keeps its extension precisely

@@ -39,6 +39,14 @@ export function copyEntryState(keyMap: ReadonlyMap<string, string>): void {
   for (const [key, value] of copies) storeValue(key, value)
 }
 
+// The value usePersistedState(name) stored under one history entry, if any.
+// For a page that stays mounted across entries of the same pathname (a
+// ?tab= change): usePersistedState reads the store only on mount, so such a
+// page restores its own value on Back with this.
+export function readPersisted<T>(entryKey: string, name: string): T | undefined {
+  return store.get(`${entryKey}:${name}`) as T | undefined
+}
+
 // Drop-in replacement for useState whose value survives back/forward navigation.
 // Pass a unique `name` per piece of state on a page (e.g. 'castPage', 'search').
 // Returning to a page via the back button restores the value it had on leaving;

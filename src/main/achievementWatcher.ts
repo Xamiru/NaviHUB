@@ -299,7 +299,7 @@ export async function stopWatch(deps: WatchDeps = {}): Promise<void> {
     await pollOnce(deps, mine)
   } catch {
     // A failed final sweep loses a popup, not data — the next sweep or a
-    // manual "Import from emulator files" picks it up.
+    // manual "Read save files now" picks it up.
   }
   // Only retire the watch this call started with. The RA sweep above awaits a
   // network call, and gameLaunch clears `active` BEFORE calling this, so the

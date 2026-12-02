@@ -14,6 +14,9 @@ export interface StreamResponseOptions {
   replace?: boolean
   signal?: AbortSignal
   onProgress?: (done: number, total: number) => void
+  // Told the partial's path before anything is written, for a reader that
+  // follows the file while it grows (theme video streaming).
+  onTemp?: (path: string) => void
   validateTemp?: (path: string) => void | Promise<void>
   beforeCommit?: () => void | Promise<void>
 }
@@ -80,6 +83,7 @@ export async function streamResponseToFile(
   }
 
   const tmp = partialPath(destination)
+  options.onTemp?.(tmp)
   const input = byteLimiter(options.label, options.maxInputBytes, (done) => {
     options.onProgress?.(done, declared)
   })
