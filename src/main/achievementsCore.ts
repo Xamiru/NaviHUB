@@ -793,3 +793,55 @@ export function mergeGoldbergList(
   }
   return out
 }
+
+// ---------------- DLC groups ----------------
+// Steam has no achievement-to-DLC field: a DLC's achievements are appended to
+// the base game's list, normally as a run whose api names share a prefix
+// (The Witcher 3: 52 base, then EP1_1..EP1_13 Hearts of Stone, then
+// EP2_1..EP2_13 Blood and Wine; Persona 3 Reload: 48, then eight ACH_PRGS_*
+// for Episode Aigis). Walking back from the end, each run of at least
+// MIN_DLC_RUN rows whose prefix appears nowhere earlier is a candidate; the
+// first run that fails stops the walk. The user confirms and names each one.
+
+const MIN_DLC_RUN = 3
+
+// Everything before the last underscore: "EP1_13" -> "EP1",
+// "ACH_PRGS_WILD" -> "ACH_PRGS". A name with none has no family, and neither
+// does Steamworks' default naming (NEW_ACHIEVEMENT_<block>_<n>, a new block
+// every 32 achievements), whose last block would otherwise look like DLC.
+export function achievementFamily(apiName: string): string | null {
+  const i = apiName.lastIndexOf('_')
+  if (i <= 0) return null
+  const family = apiName.slice(0, i).toUpperCase()
+  return /^NEW_ACHIEVEMENT_\d+$/.test(family) ? null : family
+}
+
+export function suggestDlcGroups(
+  rows: readonly { id: number; apiName: string; name: string; groupId: number | null }[]
+): { key: string; achievementIds: number[]; sample: string[] }[] {
+  // Once the user has grouped anything, the grouping is theirs.
+  if (rows.some((r) => r.groupId != null)) return []
+  const keys = rows.map((r) => achievementFamily(r.apiName))
+  const runs: { key: string; start: number; end: number }[] = []
+  let end = rows.length
+  while (end > 0) {
+    const key = keys[end - 1]
+    if (!key) break
+    let start = end - 1
+    while (start > 0 && keys[start - 1] === key) start--
+    if (end - start < MIN_DLC_RUN || start === 0) break
+    if (keys.slice(0, start).includes(key)) break
+    runs.unshift({ key, start, end })
+    end = start
+  }
+  // DLC never outweighs the game it extends; a list whose tail is most of it
+  // is one family split oddly, not DLC.
+  const grouped = runs.reduce((n, r) => n + r.end - r.start, 0)
+  if (!runs.length || grouped * 2 > rows.length) return []
+  return runs.map((r) => ({
+    key: r.key,
+    achievementIds: rows.slice(r.start, r.end).map((x) => x.id),
+    sample: rows.slice(r.start, Math.min(r.end, r.start + 3)).map((x) => x.name)
+  }))
+}
+

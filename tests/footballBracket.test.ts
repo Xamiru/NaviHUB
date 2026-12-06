@@ -17,7 +17,7 @@ function match(
 ): FootballMatchSummary {
   return {
     id: nextId++, seasonId: 1, competitionId: 1, competitionKey: 'champions-league', competitionName: 'Cup',
-    seasonLabel: 'S', stageId: null, stageName, home: team(home), away: team(away), kickoffAt: null,
+    seasonLabel: 'S', seasonKey: 'S', stageId: null, stageName, home: team(home), away: team(away), kickoffAt: null,
     matchDate: date, round: stageName, status: score ? 'finished' : 'scheduled',
     homeScore: score?.[0] ?? null, awayScore: score?.[1] ?? null, homeExtraTime: null, awayExtraTime: null,
     homePenalties: penalties?.[0] ?? null, awayPenalties: penalties?.[1] ?? null,

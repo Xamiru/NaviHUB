@@ -19,6 +19,14 @@ import {
 import AchievementSetupDialog, { reportSetup } from './AchievementSetupDialog'
 import GoldbergWizardDialog, { GBE_RELEASES } from './GoldbergWizardDialog'
 import AchievementHealthPanel, { HealthDot, TrackingStatusLine } from './AchievementHealthPanel'
+import {
+  DlcSuggestionCard,
+  GroupHeading,
+  DISMISS_ALL,
+  dismissAll,
+  readDismissed,
+  suggestionSignature
+} from './AchievementGroups'
 import AchievementNameDialog from './AchievementNameDialog'
 import { Field } from './Field'
 import EmptyState from './EmptyState'
@@ -68,13 +76,17 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
   const [sort, setSort] = usePersistedState<TrophySort>('trophySort', 'default')
   const [search, setSearch] = usePersistedState('trophySearch', '')
   const [nameDialogOpen, setNameDialogOpen] = useState(false)
-  // Picking several locked achievements to mark earned with one date.
-  // Selection shows only locked achievements as a VIEW, never by rewriting
-  // the remembered filter: that is history-scoped, so Back would otherwise
-  // return to "Locked" with selection already off.
-  const [selecting, setSelecting] = useState(false)
+  // Picking several achievements: 'earned' marks locked ones earned with one
+  // date, 'group' puts any of them in a named DLC section. 'earned' shows only
+  // locked achievements as a VIEW, never by rewriting the remembered filter:
+  // that is history-scoped, so Back would otherwise return to "Locked" with
+  // selection already off.
+  const [selectMode, setSelectMode] = useState<'earned' | 'group' | null>(null)
+  const selecting = selectMode != null
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(new Set())
   const [bulkDate, setBulkDate] = useState(localInputDate)
+  const [groupName, setGroupName] = useState('')
+  const [dlcDismissed, setDlcDismissed] = useState(() => readDismissed(m.id))
 
   const query = useQuery({
     queryKey: qk.achievements.list(m.id),
@@ -198,7 +210,8 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
 
   const { summary, achievements, tracking } = data
   const counts = summarizeTrophies(achievements)
-  const shownFilter: TrophyFilter = selecting ? 'locked' : filter
+  const shownFilter: TrophyFilter =
+    selectMode === 'earned' ? 'locked' : selectMode === 'group' ? 'all' : filter
   const selected = selectTrophies(achievements, shownFilter, sort, search)
   const filters = FILTERS.filter(
     (item) => item.always || item.key === shownFilter || countFor(counts, item.key) > 0
@@ -219,8 +232,132 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
     (source.suggestRefetch || achievements.some((a) => a.nameStatus === 'manual'))
 
   function stopSelecting(): void {
-    setSelecting(false)
+    setSelectMode(null)
     setSelectedIds(new Set())
+    setGroupName('')
+  }
+
+  // Every pick starts empty: ticks made to group must never be marked earned
+  // by switching mode (or the other way round).
+  function startSelecting(mode: 'earned' | 'group'): void {
+    setSelectedIds(new Set())
+    setGroupName('')
+    setSelectMode(mode)
+  }
+
+  // Only ticked rows the user can see right now: search or the locked-only
+  // view can hide some after they were ticked.
+  function visibleSelection(): number[] {
+    return selected.filter((a) => selectedIds.has(a.id)).map((a) => a.id)
+  }
+
+  async function groupSelected(): Promise<void> {
+    const ids = visibleSelection()
+    if (!ids.length || !groupName.trim()) return
+    await act(async () => {
+      await api.achievements.createGroups(m.id, [{ name: groupName.trim(), achievementIds: ids }])
+      toast(`Grouped ${ids.length} achievement${ids.length === 1 ? '' : 's'} as ${groupName.trim()}.`, 'success')
+      stopSelecting()
+    })
+  }
+
+  async function createSuggested(named: { name: string; achievementIds: number[] }[]): Promise<void> {
+    await act(async () => {
+      await api.achievements.createGroups(m.id, named)
+      toast(`Created ${named.length} DLC section${named.length === 1 ? '' : 's'}.`, 'success')
+    })
+  }
+
+  async function ungroup(groupId: number, name: string): Promise<void> {
+    const ok = await confirmDialog(`Ungroup ${name}? Its achievements return to the base game.`, {
+      confirmLabel: 'Ungroup'
+    })
+    if (!ok) return
+    await act(async () => {
+      await api.achievements.deleteGroup(groupId)
+      // With the last section gone, main would suggest the runs again; the
+      // user has already decided about them, so the card stays away.
+      if (groups.length === 1) setDlcDismissed(dismissAll(m.id))
+    })
+  }
+
+  const visibleCount = selected.filter((a) => selectedIds.has(a.id)).length
+  const groups = data.groups
+  const showSuggestions =
+    !selecting &&
+    data.groupSuggestions.length > 0 &&
+    dlcDismissed !== DISMISS_ALL &&
+    dlcDismissed !== suggestionSignature(data.groupSuggestions)
+
+  function rowFor(achievement: (typeof selected)[number]) {
+    return (
+      <TrophyRow
+        key={achievement.id}
+        achievement={achievement}
+        busy={busy}
+        selection={
+          selecting
+            ? {
+                selected: selectedIds.has(achievement.id),
+                disabled: selectMode === 'earned' && achievement.unlockedAt != null,
+                onChange: (on) => toggleSelected(achievement.id, on)
+              }
+            : undefined
+        }
+        onToggle={(unlocked) =>
+          act(async () => {
+            if (!unlocked) {
+              const ok = await confirmDialog(`Mark "${achievement.name}" as locked again?`, {
+                confirmLabel: 'Mark locked'
+              })
+              if (!ok) return
+            }
+            await api.achievements.toggleManual(achievement.id, unlocked)
+          })
+        }
+      />
+    )
+  }
+
+  // With DLC sections, the filtered rows are shown per section (base game
+  // first), each with its own full-set progress; a section with no row left
+  // after filtering is skipped. Marking several earned shows one flat list.
+  function sectioned() {
+    const base = achievements.filter((a) => a.groupId == null)
+    const parts = [
+      {
+        key: 'base',
+        name: 'Base game',
+        unlocked: base.filter((a) => a.unlockedAt != null).length,
+        total: base.length,
+        rows: selected.filter((a) => a.groupId == null),
+        group: null as (typeof groups)[number] | null
+      },
+      ...groups.map((g) => ({
+        key: `g${g.id}`,
+        name: g.name,
+        unlocked: g.unlocked,
+        total: g.total,
+        rows: selected.filter((a) => a.groupId === g.id),
+        group: g
+      }))
+    ].filter((p) => p.rows.length > 0)
+    return parts.map((p) => (
+      <section key={p.key} aria-labelledby={`ach-section-${p.key}`} className="mt-6 first:mt-0">
+        <GroupHeading
+          id={`ach-section-${p.key}`}
+          name={p.name}
+          unlocked={p.unlocked}
+          total={p.total}
+          busy={busy}
+          onRename={
+            p.group ? (name) => void act(() => api.achievements.renameGroup(p.group!.id, name)) : undefined
+          }
+          onUngroup={p.group ? () => void ungroup(p.group!.id, p.group!.name) : undefined}
+        />
+        <ul className="card overflow-hidden p-0">{p.rows.map(rowFor)}</ul>
+      </section>
+    ))
   }
 
   function toggleSelected(id: number, on: boolean): void {
@@ -233,7 +370,7 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
   }
 
   async function markSelectedEarned(): Promise<void> {
-    const ids = [...selectedIds]
+    const ids = visibleSelection()
     if (!ids.length) return
     const at = dateInputToMs(bulkDate)
     await act(async () => {
@@ -287,7 +424,7 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
         await changeLink()
         return
       case 'markSeveral':
-        setSelecting(true)
+        startSelecting('earned')
         return
       case 'openFolder':
         await api.achievements.openGameFolder(m.id).catch(toastError)
@@ -380,8 +517,13 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
                 label: 'Mark several earned',
                 disabled: busy || counts.locked === 0,
                 onSelect: () => {
-                  setSelecting(true)
+                  startSelecting('earned')
                 }
+              },
+              {
+                label: 'Group as DLC…',
+                disabled: busy || achievements.length < 2,
+                onSelect: () => startSelecting('group')
               },
               { label: 'Change linked game', disabled: busy, onSelect: () => void changeLink() },
               ...(canFixNames
@@ -416,15 +558,51 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
         />
       )}
 
+      {showSuggestions && (
+        <DlcSuggestionCard
+          mediaId={m.id}
+          suggestions={data.groupSuggestions}
+          busy={busy}
+          onCreate={(named) => void createSuggested(named)}
+          onDismiss={() => setDlcDismissed(suggestionSignature(data.groupSuggestions))}
+        />
+      )}
+
       {achievements.length === 0 ? (
         <EmptyState title="No achievements in this set" />
       ) : (
         <>
-          {selecting && (
+          {selectMode === 'group' && (
+            <div className="card mb-5 flex flex-wrap items-end gap-3 p-4" role="region" aria-label="Group as DLC">
+              <p className="basis-full text-sm text-gray-300">
+                Tick the achievements that belong to one DLC. Ones already in another section move.{' '}
+                <span className="text-gray-400">{visibleCount} selected.</span>
+              </p>
+              <Field label="DLC name">
+                <input
+                  className="input h-9 w-64"
+                  placeholder="e.g. Hearts of Stone"
+                  value={groupName}
+                  onChange={(event) => setGroupName(event.target.value)}
+                />
+              </Field>
+              <button
+                className="btn"
+                disabled={busy || visibleCount === 0 || !groupName.trim()}
+                onClick={() => void groupSelected()}
+              >
+                Group {visibleCount || ''}
+              </button>
+              <button className="btn-ghost" disabled={busy} onClick={stopSelecting}>
+                Cancel
+              </button>
+            </div>
+          )}
+          {selectMode === 'earned' && (
             <div className="card mb-5 flex flex-wrap items-end gap-3 p-4" role="region" aria-label="Mark several earned">
               <p className="basis-full text-sm text-gray-300">
                 Tick the achievements you earned but the emulator never recorded.{' '}
-                <span className="text-gray-400">{selectedIds.size} selected.</span>
+                <span className="text-gray-400">{visibleCount} selected.</span>
               </p>
               <Field label="Earned on" description="One date for all of them; your best guess is fine.">
                 <input
@@ -437,10 +615,10 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
               </Field>
               <button
                 className="btn"
-                disabled={busy || selectedIds.size === 0 || dateInputToMs(bulkDate) == null}
+                disabled={busy || visibleCount === 0 || dateInputToMs(bulkDate) == null}
                 onClick={() => void markSelectedEarned()}
               >
-                Mark {selectedIds.size || ''} earned
+                Mark {visibleCount || ''} earned
               </button>
               <button className="btn-ghost" disabled={busy} onClick={stopSelecting}>
                 Cancel
@@ -481,35 +659,13 @@ export default function AchievementsSection({ m }: { m: MediaDetail }) {
           </div>
 
           {selected.length ? (
-            <ul className="card overflow-hidden p-0">
-              {selected.map((achievement) => (
-                <TrophyRow
-                  key={achievement.id}
-                  achievement={achievement}
-                  busy={busy}
-                  selection={
-                    selecting
-                      ? {
-                          selected: selectedIds.has(achievement.id),
-                          disabled: achievement.unlockedAt != null,
-                          onChange: (on) => toggleSelected(achievement.id, on)
-                        }
-                      : undefined
-                  }
-                  onToggle={(unlocked) =>
-                    act(async () => {
-                      if (!unlocked) {
-                        const ok = await confirmDialog(`Mark "${achievement.name}" as locked again?`, {
-                          confirmLabel: 'Mark locked'
-                        })
-                        if (!ok) return
-                      }
-                      await api.achievements.toggleManual(achievement.id, unlocked)
-                    })
-                  }
-                />
-              ))}
-            </ul>
+            // Picking for a DLC keeps the sections, so a row's current
+            // section is visible before it is moved.
+            groups.length && selectMode !== 'earned' ? (
+              sectioned()
+            ) : (
+              <ul className="card overflow-hidden p-0">{selected.map(rowFor)}</ul>
+            )
           ) : (
             <EmptyState
               title={

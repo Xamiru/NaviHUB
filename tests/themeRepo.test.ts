@@ -219,6 +219,31 @@ describe('themeRepo.list', () => {
     expect(new Set(seeds).size).toBeGreaterThan(1)
   })
 
+  it('marks songs with a downloaded video and narrows to them, playable or not', () => {
+    const a = addAnime('Bebop')
+    const saved = addTheme(a, { title: 'Tank!', audioUrl: null })
+    const streamedOnly = addTheme(a, { title: 'Real Folk Blues', sortOrder: 1 })
+    const plain = addTheme(a, { title: 'Blue', sortOrder: 2 })
+    db.prepare('UPDATE theme_song SET external_id = id').run()
+    const video = db.prepare(
+      `INSERT INTO theme_video (media_id, theme_external_id, external_id, url, file_path)
+       VALUES (?, ?, ?, 'https://v.animethemes.moe/x.webm', ?)`
+    )
+    video.run(a, String(saved), '1', 'audio/theme-videos/Tank [1].webm')
+    video.run(a, String(streamedOnly), '2', null)
+
+    const all = themeRepo.list({ media: anime(), playableOnly: false })
+    expect(all.map((s) => [s.themeId, s.videoSaved])).toEqual([
+      [saved, true],
+      [streamedOnly, false],
+      [plain, false]
+    ])
+    // A song without audio still lists when its video is saved.
+    expect(themeRepo.list({ media: anime(), videoSavedOnly: true }).map((s) => s.themeId)).toEqual([
+      saved
+    ])
+  })
+
   it('always scopes to anime even if the filter says otherwise', () => {
     const movie = Number(
       db.prepare(`INSERT INTO media_item (media_type, title) VALUES ('movie', 'M')`).run()

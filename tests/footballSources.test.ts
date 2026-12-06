@@ -9,6 +9,9 @@ import {
   parseApiFootballFixture,
   parseApiFootballLineups,
   parseEngsoccerCsv,
+  engsoccerCupStage,
+  engsoccerTeamIds,
+  keepTopFlightTies,
   parseInternationalResultsCsv,
   parseInternationalScorersCsv,
   parseOpenFootballJson,
@@ -141,6 +144,68 @@ describe('Football source adapters', () => {
       homePenalties: 5,
       awayPenalties: 4
     })
+  })
+
+  it('reads an after-extra-time score ending in 0 as extra time, and NA as none', () => {
+    const rows = parseEngsoccerCsv({
+      text: [
+        'Season,Date,round,home,visitor,FT,HT,aet,pens,hgoal,vgoal,aethgoal,aetvgoal',
+        '1990,10/10/1990,R1,A,B,0-0,0-0,1-0,NA,0,0,1,0',
+        '1990,11/10/1990,R1,C,D,2-1,1-1,NA,NA,2,1,NA,NA'
+      ].join('\n') + '\n',
+      competitionKey: 'champions-league',
+      sourceUrl: 'fixture.csv',
+      fingerprint: 'aet-zero'
+    })
+    expect(rows.map((row) => [row.homeExtraTime, row.awayExtraTime])).toEqual([[1, 0], [null, null]])
+  })
+
+  it('parses the engsoccerdata FA Cup and League Cup files into bracket stages', () => {
+    const fa = parseEngsoccerCsv({
+      text: [
+        'Date,Season,home,visitor,FT,hgoal,vgoal,round,tie,aet,pen,pens,hp,vp,Venue,attendance,nonmatch,notes,neutral',
+        '2004-01-04,2003,Aston Villa,Manchester United,1-2,1,2,3,initial,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA',
+        '2004-04-03,2003,Manchester United,Arsenal,1-0,1,0,s,initial,NA,NA,NA,NA,NA,NA,"39,939",NA,NA,yes',
+        '2004-05-22,2003,Manchester United,Millwall,3-0,3,0,f,initial,NA,NA,NA,NA,NA,NA,"71,350",NA,NA,yes',
+        '2005-05-21,2004,Arsenal,Manchester United,0-0,0,0,f,initial,yes,yes,5-4 Arsenal,5,4,NA,NA,NA,NA,yes',
+        '1990-01-06,1989,Barnet,Bye,0-0,0,0,1,initial,NA,NA,NA,NA,NA,NA,NA,Bye,NA,NA'
+      ].join('\n'),
+      competitionKey: 'fa-cup', sourceUrl: 'facup.csv', fingerprint: 'fa'
+    })
+    expect(fa).toHaveLength(4)
+    expect(fa.map((row) => [row.seasonKey, row.stage])).toEqual([
+      ['2003/04', 'Round 3'], ['2003/04', 'Semi-final'], ['2003/04', 'Final'], ['2004/05', 'Final']
+    ])
+    // Shoot-out counts come from the home/visitor columns, never the winner-first text.
+    expect(fa[3]).toMatchObject({ homePenalties: 5, awayPenalties: 4 })
+
+    const league = parseEngsoccerCsv({
+      text: [
+        'Date,Season,home,visitor,FT,hgoal,vgoal,round,tie,leg,aet,pens,Venue,attendance,northsouth',
+        '2003-10-28,2003,Leeds United,Manchester United,1-1,1,1,3,initial,0,NA,NA,NA,37546,NA',
+        '2017-08-22,2017,Brighton and Hove Albion,Barnet,1-0,1,0,2,initial,0,NA,NA,NA,NA,NA'
+      ].join('\n'),
+      competitionKey: 'league-cup', sourceUrl: 'leaguecup.csv', fingerprint: 'lc'
+    })
+    expect(league[0]).toMatchObject({ seasonKey: '2003/04', stage: 'Round 3', homeScore: 1, awayScore: 1 })
+    // The League Cup spells Brighton differently from england.csv; both must be one club.
+    expect(league[1].home).toMatchObject({ name: 'Brighton & Hove Albion', sourceId: 'brighton hove albion' })
+
+    const topFlight = engsoccerTeamIds(parseEngsoccerCsv({
+      text: 'Season,Date,tier,home,visitor,hgoal,vgoal\n2003,16/08/2003,1,Manchester United,Bolton Wanderers,4,0\n2017,12/08/2017,1,Brighton & Hove Albion,Manchester City,0,2\n',
+      competitionKey: 'premier-league', sourceUrl: 'england.csv', fingerprint: 'e', tierOneOnly: true
+    }))
+    const kept = keepTopFlightTies([...fa, ...league], topFlight)
+    expect(kept).toHaveLength(6)
+    const early = keepTopFlightTies(parseEngsoccerCsv({
+      text: 'Date,Season,home,visitor,FT,hgoal,vgoal,round\n1871-11-11,1871,Barnes,Civil Service,2-0,2,0,1\n1872-03-16,1871,Wanderers,Royal Engineers,1-0,1,0,f\n',
+      competitionKey: 'fa-cup', sourceUrl: 'facup.csv', fingerprint: 'old'
+    }), topFlight)
+    // A non-league-only tie goes; a final always stays.
+    expect(early.map((row) => row.home.name)).toEqual(['Wanderers'])
+    expect(engsoccerCupStage('6')).toBe('Round 6')
+    expect(engsoccerCupStage('semi')).toBe('Semi-final')
+    expect(engsoccerCupStage(null)).toBeNull()
   })
 
   it('parses Football.TXT stoppage time, own goals, penalties and shootouts', () => {
@@ -321,6 +386,22 @@ describe('Football source adapters', () => {
     expect(parseWikimediaHonours(plain, ['winners'], ['second place'])[0]).toMatchObject({
       seasonKey: '1899', winners: ['Genoa'], runnersUp: ['Internazionale Torino']
     })
+    // The EFL Cup list names its edition column "Final" and gives the year of the final;
+    // a two-legged final's second-leg and aggregate rows carry no year and are skipped.
+    const leagueCup = [
+      '{| class="wikitable sortable plainrowheaders"', '|-',
+      '!scope="col"|Final', '!scope="col"|Winners', '!scope="col"|Score', '!scope="col"|Runners-up', '|-',
+      '!rowspan="3" scope="row"|[[1961 Football League Cup final|1961]]', '|rowspan="2"|[[Aston Villa F.C.|Aston Villa]] (1)', '|0–2', '|rowspan="2"|[[Rotherham United F.C.|Rotherham United]]', '|-',
+      '|3–0<sup>{{dagger}}</sup>', '|-', '|colspan="5"|Aston Villa won 3–2 on aggregate', '|-',
+      '!scope="row"|[[2006 Football League Cup final|2006]]', '|[[Manchester United F.C.|Manchester United]] (2)', '|4–0', '|[[Wigan Athletic F.C.|Wigan Athletic]]', '|}'
+    ].join('\n')
+    const efl = FOOTBALL_WIKIMEDIA_MANIFEST.find((item) => item.competitionKey === 'league-cup')!
+    expect(parseWikimediaHonours(leagueCup, efl.winnerHeaders, efl.runnerUpHeaders, {
+      seasonHeaders: efl.seasonHeaders, seasonFromFinalYear: efl.seasonFromFinalYear
+    })).toEqual([
+      { seasonKey: '1960/61', seasonLabel: '1960/61', winners: ['Aston Villa'], runnersUp: ['Rotherham United'] },
+      { seasonKey: '2005/06', seasonLabel: '2005/06', winners: ['Manchester United'], runnersUp: ['Wigan Athletic'] }
+    ])
   })
 
   it('parses Transfermarkt rows and links games to archive matches by date, score and learned clubs', () => {
@@ -380,5 +461,139 @@ describe('Football source adapters', () => {
     expect(() => validateFootballRelativePath('../match.mkv')).toThrow(/inside/i)
     expect(validateFootballExternalLink('fotmob', 'https://www.fotmob.com/matches/a/b#1')).toContain('fotmob.com/matches')
     expect(() => validateFootballExternalLink('fotmob', 'https://example.com/matches/1')).toThrow(/fotmob.com/i)
+  })
+})
+
+describe('match detail sources', () => {
+  it('parses openfootball England cup files: pens, extra time, half time, skipped fixtures', async () => {
+    const { parseOpenFootballEnglandCup } = await import('../src/main/football/sources')
+    const text = [
+      '= English FA Cup 2023/24',
+      '# Teams      124',
+      '▪ Round 1',
+      '  Fri Nov 3 2023',
+      '    19:45  Barnsley FC             v Horsham FC               3-3 (2-2)',
+      '           Sheppey United          v Walsall FC               1-4',
+      '           Sheffield Wednesday     v Bury FC                  [cancelled]',
+      '▪ Semifinals',
+      '  Sun Apr 21',
+      '    15:30  Coventry City           v Manchester United        2-4 pen. 3-3 a.e.t. (3-3, 0-2)',
+      '           Manchester United       v Rochdale AFC             5-3 pen. (1-1, 0-0)',
+      '           Nottingham Forest       v Bristol City             1-2 a.e.t. (1-1)',
+      '           Stevenage FC            v Watford FC               4-2 pen. 1-1 (0-1)',
+      '▪ Final',
+      '  Sat May 25',
+      '    15:00  Manchester City         v Manchester United        1-2 (0-2)'
+    ].join('\n')
+    const rows = parseOpenFootballEnglandCup({ text, competitionKey: 'fa-cup', seasonKey: '2023/24', sourceUrl: 'x', fingerprint: 'f' })
+    expect(rows.map((row) => [row.date, row.stage, row.home.name, row.away.name, row.homeScore, row.awayScore,
+      row.homeExtraTime, row.homePenalties, row.awayPenalties, row.homeHalfTime, row.awayHalfTime])).toEqual([
+      ['2023-11-03', 'Round 1', 'Barnsley FC', 'Horsham FC', 3, 3, null, null, null, 2, 2],
+      ['2023-11-03', 'Round 1', 'Sheppey United', 'Walsall FC', 1, 4, null, null, null, null, null],
+      ['2024-04-21', 'Semi-final', 'Coventry City', 'Manchester United', 3, 3, 3, 2, 4, 0, 2],
+      ['2024-04-21', 'Semi-final', 'Manchester United', 'Rochdale AFC', 1, 1, null, 5, 3, 0, 0],
+      ['2024-04-21', 'Semi-final', 'Nottingham Forest', 'Bristol City', 1, 2, 1, null, null, null, null],
+      ['2024-04-21', 'Semi-final', 'Stevenage FC', 'Watford FC', 1, 1, null, 4, 2, 0, 1],
+      ['2024-05-25', 'Final', 'Manchester City', 'Manchester United', 1, 2, null, null, null, 0, 2]
+    ])
+  })
+
+  it('dates a yearless July or August cup tie after the turn of the year in the second year', async () => {
+    const { parseOpenFootballEnglandCup } = await import('../src/main/football/sources')
+    const text = [
+      '= English FA Cup 2019/20',
+      '▪ Round 1',
+      '  Sat Nov 9 2019',
+      '    15:00  Arsenal FC              v Chelsea FC               1-0',
+      '▪ Quarterfinals',
+      '  Sat Jun 27 2020',
+      '    15:00  Leicester City          v Chelsea FC               0-1',
+      '▪ Semifinals',
+      '  Sat Jul 18',
+      '    15:00  Arsenal FC              v Manchester City          2-0',
+      '▪ Final',
+      '  Sat Aug 1',
+      '    15:00  Arsenal FC              v Chelsea FC               2-1'
+    ].join('\n')
+    const rows = parseOpenFootballEnglandCup({ text, competitionKey: 'fa-cup', seasonKey: '2019/20', sourceUrl: 'x', fingerprint: 'f' })
+    expect(rows.map((row) => row.date)).toEqual(['2019-11-09', '2020-06-27', '2020-07-18', '2020-08-01'])
+  })
+
+  it('parses goals_time labels, minutes and the side of each goal', async () => {
+    const { parseGoalsTimeCsv, parseGameLabel } = await import('../src/main/football/matchDetail')
+    expect(parseGameLabel('Leeds United vs. Manchester United 2:3 n.V.\t\t\n\t(Hinspiel 1:1)')).toMatchObject({
+      home: 'Leeds United', away: 'Manchester United', homeGoals: 2, awayGoals: 3, decided: 'extraTime'
+    })
+    expect(parseGameLabel('A vs. B 0:2 Wert.')?.decided).toBe('awarded')
+    const csv = [
+      'scoring_player,scoring_team,time,GH,GA,game,date,season',
+      'Roque Junior,Leeds United,49,1,0,Leeds United vs. Manchester United 2:3 n.V.,2003-10-28,2003-2004',
+      'David Bellion,Manchester United,78,1,1,Leeds United vs. Manchester United 2:3 n.V.,2003-10-28,2003-2004',
+      'Chris Hargreaves,Manchester United,47,0,2,Northampton Town vs. Manchester United 0:3,2004-01-25,2003-2004',
+      'Someone,Manchester United,90+4,0,3,Northampton Town vs. Manchester United 0:3,2004-01-25,2003-2004',
+      'X,A,10,1,0,A vs. B 2:0 Wert.,2004-01-01,2003-2004'
+    ].join('\n')
+    const games = parseGoalsTimeCsv(csv, 'league-cup')
+    expect(games).toHaveLength(2)
+    expect(games[0]).toMatchObject({ seasonKey: '2003/04', homeName: 'Leeds United', homeGoals: 2, awayGoals: 3, decided: 'extraTime' })
+    expect(games[0].goals.map((goal) => [goal.player, goal.side])).toEqual([['Roque Junior', 'home'], ['David Bellion', 'away']])
+    expect(games[1].goals[1]).toMatchObject({ side: 'away', minute: 90, extraMinute: 4 })
+  })
+
+  it('parses goals_time2 cards, substitutions and own goals, pairing a split substitution', async () => {
+    const { parseGoalsTime2Json, parseShortName } = await import('../src/main/football/matchDetail')
+    const json = JSON.stringify([{
+      league: 'england_premier-league-2003-2004', home: 'fc-southampton', away: 'newcastle-united', GH: 3, GA: 3, date: '2004-04-24',
+      incident: { incidents: [
+        { team: 'home', minute: "39'", incident_type: 'Own goal', player_name: 'Titus Bramble' },
+        { team: 'away', minute: "38'", incident_type: 'Yellow Card', player_name: 'Bellamy C.' },
+        { team: 'home', minute: "57'", incident_type: 'Substitution', player_out: 'Beattie J.', player_in: 'Phillips K.' },
+        { team: 'away', minute: "70'", incident_type: 'Substitution - Out', player_name: 'Speed G.' },
+        { team: 'away', minute: "70'", incident_type: 'Substitution - In', player_name: 'Ameobi S.' },
+        { team: 'home', minute: "90+2'", incident_type: 'Red Card', player_name: 'Lundekvam C.' },
+        { team: 'home', minute: "12'", incident_type: 'Goal', player_name: 'Beattie J.' }
+      ] }
+    }])
+    const [game] = parseGoalsTime2Json(json, 'premier-league', '2003/04')
+    expect(game).toMatchObject({ homeName: 'fc southampton', awayName: 'newcastle united', homeGoals: 3, seasonKey: '2003/04' })
+    expect(game.incidents.map((item) => [item.kind, item.side, item.minute, item.extraMinute, item.player, item.playerIn])).toEqual([
+      ['ownGoal', 'home', 39, null, 'Titus Bramble', null],
+      ['yellow', 'away', 38, null, 'Bellamy C.', null],
+      ['substitution', 'home', 57, null, 'Beattie J.', 'Phillips K.'],
+      ['substitution', 'away', 70, null, 'Speed G.', 'Ameobi S.'],
+      ['red', 'home', 90, 2, 'Lundekvam C.', null]
+    ])
+    expect(parseShortName('van Nistelrooy R.')).toEqual({ surname: 'van nistelrooy', initial: 'r' })
+    expect(parseShortName('Solskjaer O. G.')).toEqual({ surname: 'solskjaer', initial: 'o' })
+    expect(parseShortName('Titus Bramble')).toBeNull()
+  })
+
+  it('links a neutral-ground game listed the other way round, and an extra-time game by clubs', async () => {
+    const { linkNamedGames, linkByTeams } = await import('../src/main/football/linkGames')
+    const archive = [
+      { id: 1, date: '2004-01-04', homeTeamId: 10, awayTeamId: 20, homeName: 'Aston Villa', awayName: 'Manchester United', homeScore: 1, awayScore: 2 },
+      { id: 2, date: '2004-02-14', homeTeamId: 20, awayTeamId: 30, homeName: 'Manchester United', awayName: 'Manchester City', homeScore: 4, awayScore: 2 },
+      { id: 3, date: '2004-04-03', homeTeamId: 20, awayTeamId: 40, homeName: 'Manchester United', awayName: 'Arsenal', homeScore: 1, awayScore: 0 },
+      { id: 4, date: '2004-03-06', homeTeamId: 40, awayTeamId: 30, homeName: 'Arsenal', awayName: 'Manchester City', homeScore: 2, awayScore: 1 },
+      { id: 5, date: '2004-03-20', homeTeamId: 10, awayTeamId: 40, homeName: 'Aston Villa', awayName: 'Arsenal', homeScore: 1, awayScore: 1 }
+    ]
+    const game = (gameId: string, date: string, home: string, away: string, hg: number, ag: number) => ({
+      gameId, competitionKey: 'fa-cup' as const, seasonKey: '2003/04', date, homeClubId: home, awayClubId: away, homeName: home, awayName: away, homeGoals: hg, awayGoals: ag
+    })
+    const sourceGames = [
+      game('a', '2004-01-04', 'Aston Villa', 'Manchester United', 1, 2),
+      game('b', '2004-02-14', 'Manchester United', 'Manchester City', 4, 2),
+      game('c', '2004-04-03', 'Arsenal FC', 'Manchester United', 0, 1),
+      game('d', '2004-03-06', 'Arsenal FC', 'Manchester City', 2, 1)
+    ]
+    // Off by default: Transfermarkt writes home formations onto the home side.
+    expect(linkNamedGames(sourceGames, () => archive).matchByGame.has('c')).toBe(false)
+    const { matchByGame, swapped, teamByClub } = linkNamedGames(sourceGames, () => archive, { allowReversed: true })
+    expect(matchByGame.get('c')).toBe(3)
+    expect(swapped.has('c')).toBe(true)
+    expect(swapped.has('a')).toBe(false)
+    // Villa and Arsenal drew 1-1 after 90 minutes; the source has the 2-1 extra-time result.
+    expect(linkByTeams(game('e', '2004-03-20', 'Aston Villa', 'Arsenal FC', 2, 1), teamByClub, archive, new Set())).toEqual({ matchId: 5, swapped: false })
+    expect(linkByTeams(game('e', '2004-03-20', 'Aston Villa', 'Arsenal FC', 2, 1), teamByClub, archive, new Set([5]))).toBeNull()
   })
 })

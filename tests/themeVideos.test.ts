@@ -405,6 +405,14 @@ describe('a saved copy', () => {
     expect(themeVideos.list(themeId)[0].filePath).toBe(filePath)
   })
 
+  it('is counted with its size on disk, and not once it is gone', async () => {
+    expect(themeVideos.savedSummary()).toEqual({ savedVideos: 0, savedVideoBytes: 0 })
+    const { filePath } = await themeVideos.save(videoId)
+    expect(themeVideos.savedSummary()).toEqual({ savedVideos: 1, savedVideoBytes: WEBM.length })
+    rmSync(join(root, filePath!))
+    expect(themeVideos.savedSummary()).toEqual({ savedVideos: 0, savedVideoBytes: 0 })
+  })
+
   it('goes with its title', async () => {
     const { filePath } = await themeVideos.save(videoId)
     const files = repo.savedFilesForMedia(mediaId)

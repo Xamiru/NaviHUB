@@ -176,13 +176,15 @@ function resolve(ref: VideoSourceRef): Resolved {
   if (!safeAbs(paths.relPath)) {
     throw new Error('Local file is unavailable. Reconnect the drive or pick the file again.')
   }
+  // Footage of one match returns to that match; anything else to the archive.
+  const matchLink = item.links.find((link) => link.entityKind === 'match')
   return {
     ...paths,
     title: item.title,
     seriesTitle: 'Football',
     mediaId: null,
     mediaType: null,
-    backPath: '/football/media',
+    backPath: matchLink ? `/football/match/${matchLink.entityId}` : '/football/media',
     videoCodec: null,
     audioCodec: null,
     duration: null,

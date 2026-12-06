@@ -20,6 +20,7 @@ export const MANGA_READER_SHORTCUTS: ShortcutRow[] = [
   { keys: ['Home', 'End'], label: 'First / last page' },
   { keys: ['S', 'D', 'V'], label: 'Single / double / scroll mode' },
   { keys: ['F'], label: 'Cycle fit: height, width, original' },
+  { keys: ['Shift+F'], label: 'Fullscreen on/off' },
   { keys: ['R'], label: 'Reading direction RTL ↔ LTR' },
   { keys: ['C'], label: 'Cover page alone (double mode)' },
   { keys: ['O'], label: 'OCR overlay on/off' },
@@ -38,6 +39,7 @@ export const BOOK_READER_SHORTCUTS: ShortcutRow[] = [
   { keys: ['+', '−'], label: 'Text size' },
   { keys: ['M'], label: 'Mine words (then tap a paragraph)' },
   { keys: ['Q'], label: 'Save the selected text as a quote' },
+  { keys: ['Shift+F'], label: 'Fullscreen on/off' },
   { keys: ['Esc'], label: 'Close panels / back to series' }
 ]
 

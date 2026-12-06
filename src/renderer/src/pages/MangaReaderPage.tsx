@@ -9,6 +9,7 @@ import { readerPath } from '../lib/readerPath'
 import OcrOverlay from '../components/reader/OcrOverlay'
 import MiningPanel from '../components/reader/MiningPanel'
 import BarButton from '../components/reader/BarButton'
+import { ZoomField, ZOOM_MIN, ZOOM_MAX } from '../components/reader/ZoomInput'
 import ShortcutHelp from '../components/reader/ShortcutHelp'
 import Dialog from '../components/Dialog'
 import { PrevIcon, NextIcon } from '../components/PlayerIcons'
@@ -23,6 +24,7 @@ import {
   type MangaReaderPrefs
 } from '../lib/readerPrefs'
 import { MANGA_READER_SHORTCUTS } from '../lib/shortcuts'
+import { useFullscreen } from '../lib/useFullscreen'
 
 // Immersive local manga reader (routed chrome-free from App.tsx).
 // Modes: single page, double spread (with cover offset + landscape pages shown
@@ -37,6 +39,9 @@ type ReaderPrefs = MangaReaderPrefs
 const FIT_CYCLE: Fit[] = ['height', 'width', 'original']
 
 const SHORTCUTS = MANGA_READER_SHORTCUTS
+
+// How close to the top or bottom edge the pointer must move to wake the bars.
+const BAR_WAKE_PX = 72
 
 export default function MangaReaderPage() {
   const reader = useReaderSource()
@@ -197,7 +202,7 @@ export default function MangaReaderPage() {
   // sessions like mode/fit/direction do.
   const zoomBy = useCallback((factor: number) => {
     setPrefs((p) => {
-      const z = Math.min(4, Math.max(0.5, Math.round(p.zoom * factor * 100) / 100))
+      const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(p.zoom * factor * 100) / 100))
       const next = { ...p, zoom: z }
       saveMangaReaderPrefs(next)
       return next
@@ -346,27 +351,67 @@ export default function MangaReaderPage() {
   const settingsOpenRef = useRef(false)
   settingsOpenRef.current = settingsOpen
   const [helpOpen, setHelpOpen] = useState(false)
+  const { fullscreen, toggleFullscreen } = useFullscreen()
 
   // ---- auto-hiding bars ----
+  // The bars stay out of the way while reading: a page turn hides them, a tap
+  // in the middle of the page toggles them, and the pointer wakes them only
+  // near the top or bottom edge (where they live), not on every move toward a
+  // page-turn zone. They stay up under an open chapter list or settings
+  // popover, while the pointer is over a bar, and while one of their controls
+  // has KEYBOARD focus (has-[:focus-visible] on the bars). A mouse click leaves
+  // ordinary focus on a button, which must not pin them.
   const [barsVisible, setBarsVisible] = useState(true)
   const barsTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const topBarRef = useRef<HTMLDivElement>(null)
   const bottomBarRef = useRef<HTMLDivElement>(null)
-  const barHasFocus = useCallback(() => {
+  const overBarRef = useRef(false)
+  const barsPinned = useCallback(() => {
+    if (chapterListOpenRef.current || settingsOpenRef.current || overBarRef.current) return true
     const active = document.activeElement
-    return active != null &&
-      (topBarRef.current?.contains(active) || bottomBarRef.current?.contains(active))
+    return (
+      active != null &&
+      active.matches(':focus-visible') &&
+      !!(topBarRef.current?.contains(active) || bottomBarRef.current?.contains(active))
+    )
   }, [])
   const pokeBar = useCallback(() => {
     setBarsVisible(true)
     if (barsTimer.current) clearTimeout(barsTimer.current)
     barsTimer.current = setTimeout(() => {
-      // Never hide the bar under an open chapter list or settings popover.
-      if (!chapterListOpenRef.current && !settingsOpenRef.current && !barHasFocus()) {
-        setBarsVisible(false)
-      }
+      if (!barsPinned()) setBarsVisible(false)
     }, 2500)
-  }, [barHasFocus])
+  }, [barsPinned])
+  const hideBars = useCallback(() => {
+    if (barsPinned()) return
+    if (barsTimer.current) clearTimeout(barsTimer.current)
+    setBarsVisible(false)
+  }, [barsPinned])
+  // Only a pointer that really moved, and only near the bars, wakes them.
+  // Chromium can deliver mousemove when the content under a resting cursor
+  // changes (a page swap, the bars fading), which would keep waking them.
+  const lastPointer = useRef<{ x: number; y: number } | null>(null)
+  const onColumnMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const last = lastPointer.current
+      lastPointer.current = { x: e.clientX, y: e.clientY }
+      if (last && last.x === e.clientX && last.y === e.clientY) return
+      const rect = e.currentTarget.getBoundingClientRect()
+      const y = e.clientY - rect.top
+      if (y < BAR_WAKE_PX || y > rect.height - BAR_WAKE_PX) pokeBar()
+    },
+    [pokeBar]
+  )
+  const barHover = {
+    onMouseEnter: () => {
+      overBarRef.current = true
+      pokeBar()
+    },
+    onMouseLeave: () => {
+      overBarRef.current = false
+      pokeBar()
+    }
+  }
   useEffect(() => {
     pokeBar()
     return () => {
@@ -385,36 +430,44 @@ export default function MangaReaderPage() {
       switch (e.key) {
         case 'ArrowRight':
           direction === 'rtl' ? goPrev() : goNext()
+          hideBars()
           break
         case 'ArrowLeft':
           direction === 'rtl' ? goNext() : goPrev()
+          hideBars()
           break
         case ' ':
         case 'PageDown':
           e.preventDefault()
           e.shiftKey ? goPrev() : goNext()
+          hideBars()
           break
         case 'PageUp':
           e.preventDefault()
           goPrev()
+          hideBars()
           break
         case 'ArrowDown':
           if (mode === 'vertical') {
             e.preventDefault()
             viewportRef.current?.scrollBy({ top: 120 })
+            hideBars()
           }
           break
         case 'ArrowUp':
           if (mode === 'vertical') {
             e.preventDefault()
             viewportRef.current?.scrollBy({ top: -120 })
+            hideBars()
           }
           break
         case 'Home':
           gotoPage(0)
+          hideBars()
           break
         case 'End':
           gotoPage(pageCount - 1)
+          hideBars()
           break
         case 's':
           setPref('mode', 'single')
@@ -427,6 +480,9 @@ export default function MangaReaderPage() {
           break
         case 'f':
           setPref('fit', FIT_CYCLE[(FIT_CYCLE.indexOf(fit) + 1) % FIT_CYCLE.length])
+          break
+        case 'F':
+          toggleFullscreen()
           break
         case 'r':
           setPref('direction', direction === 'rtl' ? 'ltr' : 'rtl')
@@ -457,6 +513,9 @@ export default function MangaReaderPage() {
         case 'Escape':
         case 'Backspace':
           if (helpOpen) setHelpOpen(false)
+          // Fullscreen goes before the panels and checks the real state, so one
+          // press never both leaves fullscreen and leaves the reader.
+          else if (e.key === 'Escape' && document.fullscreenElement) void document.exitFullscreen()
           else if (chapterListOpen) setChapterListOpen(false)
           else if (settingsOpen) setSettingsOpen(false)
           else if (showEnd) setShowEnd(false)
@@ -467,22 +526,27 @@ export default function MangaReaderPage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [direction, fit, coverOffset, mode, goNext, goPrev, gotoPage, pageCount, panelOpen, showEnd, chapterListOpen, settingsOpen, helpOpen, setPref, exitToDetail, zoomBy])
+  }, [direction, fit, coverOffset, mode, goNext, goPrev, gotoPage, pageCount, panelOpen, showEnd, chapterListOpen, settingsOpen, helpOpen, setPref, exitToDetail, zoomBy, toggleFullscreen, pokeBar, hideBars])
 
   // ---- click zones (single/double): edges turn pages, centre toggles bars ----
+  const toggleBars = () => (barsVisible ? hideBars() : pokeBar())
   function onViewportClick(e: React.MouseEvent) {
     const dragged = dragRef.current?.moved
     dragRef.current = null
     if (dragged) return
     if (mode === 'vertical') {
-      pokeBar()
+      toggleBars()
       return
     }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
     const x = (e.clientX - rect.left) / rect.width
-    if (x < 0.3) direction === 'rtl' ? goNext() : goPrev()
-    else if (x > 0.7) direction === 'rtl' ? goPrev() : goNext()
-    else pokeBar()
+    if (x < 0.3) {
+      direction === 'rtl' ? goNext() : goPrev()
+      hideBars()
+    } else if (x > 0.7) {
+      direction === 'rtl' ? goPrev() : goNext()
+      hideBars()
+    } else toggleBars()
   }
 
   // ---- viewport size (drives fit-mode pixel constraints) ----
@@ -595,16 +659,16 @@ export default function MangaReaderPage() {
   // Right-to-left paging mirrors the whole bottom bar with the slider, so the
   // current page number and the hairline start on the right like the thumb.
   const rtlBar = direction === 'rtl' && mode !== 'vertical'
-  const barCls = `absolute left-0 right-0 z-20 bg-base-900/90 backdrop-blur border-base-800 px-4 py-2 flex items-center gap-3 transition-opacity duration-300 motion-reduce:transition-none focus-within:opacity-100 focus-within:pointer-events-auto ${
+  const barCls = `absolute left-0 right-0 z-20 bg-base-900/90 backdrop-blur border-base-800 px-4 py-2 flex items-center gap-3 transition-opacity duration-300 motion-reduce:transition-none has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto ${
     barsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
   }`
 
   return (
-    <div className="theme-dark reader-canvas h-screen bg-black flex" onMouseMove={pokeBar}>
+    <div className="theme-dark reader-canvas h-screen bg-black flex">
       {/* main reading column. Brightness dims here rather than on each page so
           the bars dim with the page — a bright bar over a dimmed page is
           exactly what you do not want at 2am. */}
-      <div className="relative flex-1 min-w-0 flex flex-col">
+      <div className="relative flex-1 min-w-0 flex flex-col" onMouseMove={onColumnMouseMove}>
         {/* A black overlay, NOT `filter: brightness()`. A filter makes this
             column the containing block for every `position: fixed` descendant,
             which silently reshrank the chapter popover's `fixed inset-0`
@@ -625,6 +689,7 @@ export default function MangaReaderPage() {
           className={`${barCls} top-0 border-b`}
           onFocusCapture={pokeBar}
           onBlurCapture={pokeBar}
+          {...barHover}
         >
           <button className="btn-ghost py-1 px-3 text-sm" onClick={exitToDetail}>
             ← Back
@@ -766,6 +831,7 @@ export default function MangaReaderPage() {
           className={`${barCls} bottom-0 overflow-x-auto border-t`}
           onFocusCapture={pokeBar}
           onBlurCapture={pokeBar}
+          {...barHover}
         >
           <div className={`flex min-w-0 flex-1 items-center gap-3 ${rtlBar ? 'flex-row-reverse' : ''}`}>
             {!adhoc && (
@@ -834,15 +900,9 @@ export default function MangaReaderPage() {
           </div>
           <div className="relative flex items-center gap-1 shrink-0 text-xs">
             <BarButton label="−" title="Zoom out (-)" onClick={() => zoomBy(1 / 1.25)} />
-            <button
-              className={`w-11 text-center text-xs ${zoom !== 1 ? 'text-accent' : 'text-gray-500'} hover:text-gray-200`}
-              title="Reset zoom (0) · Ctrl+scroll to zoom"
-              aria-label="Reset zoom"
-              onClick={() => setPref('zoom', 1)}
-            >
-              {Math.round(zoom * 100)}%
-            </button>
+            <ZoomField zoom={zoom} onChange={(z) => setPref('zoom', z)} />
             <BarButton label="+" title="Zoom in (+, Ctrl+scroll)" onClick={() => zoomBy(1.25)} />
+            {zoom !== 1 && <BarButton label="Reset" title="Reset zoom to 100% (0)" onClick={() => setPref('zoom', 1)} />}
             <span className="w-px h-4 bg-base-700 mx-1" />
             <BarButton
               label={mode === 'single' ? 'Single' : mode === 'double' ? 'Double' : 'Scroll'}
@@ -854,6 +914,12 @@ export default function MangaReaderPage() {
               }}
             />
             <BarButton label="Mine" active={panelOpen} title="Mine words (M)" onClick={() => setPanelOpen((v) => !v)} />
+            <BarButton
+              label="Full"
+              active={fullscreen}
+              title={fullscreen ? 'Exit fullscreen (Shift+F, Esc)' : 'Fullscreen (Shift+F)'}
+              onClick={toggleFullscreen}
+            />
             <BarButton label="?" title="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)} />
           </div>
         </div>

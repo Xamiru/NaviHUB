@@ -339,6 +339,34 @@ describe('a live DB that predates newer columns', () => {
     db.close()
   })
 
+  it('adds the match-detail overlay columns to a pre-existing football_event', () => {
+    const db = new Database(':memory:')
+    const added = `  sort_order        INTEGER NOT NULL DEFAULT 0,
+  -- The match-detail overlay's own rows ('schochastics'); every other writer leaves NULL.
+  source            TEXT,
+  -- Shown when no person row is linked (a short name a name-only source could not match).
+  person_name       TEXT,
+  related_person_name TEXT
+);`
+    expect(initSql).toContain(added)
+    db.exec(initSql.replace(added, '  sort_order        INTEGER NOT NULL DEFAULT 0\n);'))
+    db.exec(`INSERT INTO football_competition (id,key,name,scope,format) VALUES (1,'premier-league','Premier League','domestic','league')`)
+    db.exec(`INSERT INTO football_season (id,competition_id,key,label) VALUES (1,1,'2003/04','2003/04')`)
+    db.exec(`INSERT INTO football_team (id,name) VALUES (1,'Manchester United'),(2,'Bolton Wanderers')`)
+    db.exec(`INSERT INTO football_match (id,title,season_id,home_team_id,away_team_id,match_date) VALUES (1,'x',1,1,2,'2003-08-16')`)
+    db.exec(`INSERT INTO football_event (match_id,type,minute) VALUES (1,'goal',35)`)
+    db.exec(initSql)
+    runMigrations(db)
+    db.exec(initSql)
+    runMigrations(db)
+    db.exec(`INSERT INTO football_event (match_id,type,source,person_name) VALUES (1,'card','schochastics','Neville G.')`)
+    expect(db.prepare(`SELECT source,person_name FROM football_event ORDER BY id`).all()).toEqual([
+      { source: null, person_name: null },
+      { source: 'schochastics', person_name: 'Neville G.' }
+    ])
+    db.close()
+  })
+
   it('deduplicates competition-level Football coverage before enforcing uniqueness', () => {
     const db = new Database(':memory:')
     db.exec(initSql)

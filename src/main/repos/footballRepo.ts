@@ -8,19 +8,23 @@ import {
   FOOTBALL_COMPETITIONS,
   FOOTBALL_ERAS,
   escapeFootballLike,
+  footballPointsForWin,
   normalizeFootballName,
   validateFootballExternalLink,
   validateFootballHttpUrl,
   validateFootballRelativePath
 } from '@shared/football'
+import { footballTableBefore } from '@shared/footballInsights'
 import type {
   FootballArticle,
+  FootballClubSeason,
   FootballCompetition,
   FootballCompetitionDetail,
   FootballCompetitionKey,
   FootballConflict,
   FootballConflictCandidate,
   FootballConflictResolution,
+  FootballContinueWatching,
   FootballCoverage,
   FootballCurrentSnapshot,
   FootballEntityFilter,
@@ -52,6 +56,7 @@ import type {
   FootballSetupState,
   FootballStanding,
   FootballSyncOverview,
+  FootballTableBefore,
   FootballTeamDetail,
   FootballTeamSummary,
   FootballTenure,
@@ -77,7 +82,7 @@ const PERSON_SELECT = `
          WHERE f.entity_kind='person' AND f.entity_id=p.id) AS person_favorite`
 
 const MATCH_SELECT = `
-  m.*, s.competition_id, s.label AS season_label,
+  m.*, s.competition_id, s.label AS season_label, s.key AS season_key,
   c.key AS competition_key, c.name AS competition_name,
   st.name AS stage_name,
   ht.id AS home_id, ht.name AS home_name, ht.short_name AS home_short_name, ht.country AS home_country,
@@ -146,6 +151,7 @@ function asMatch(row: Row): FootballMatchSummary {
     competitionKey: row.competition_key as FootballCompetitionKey,
     competitionName: row.competition_name as string,
     seasonLabel: row.season_label as string,
+    seasonKey: row.season_key as string,
     stageId: (row.stage_id as number) ?? null,
     stageName: (row.stage_name as string) ?? null,
     home: asTeam(row, 'home_'),
@@ -773,7 +779,7 @@ export function getTeam(id: number): FootballTeamDetail | null {
     honours: honoursFor('h.team_id', id),
     matches: listMatches({ teamId: id, limit: 200 }),
     seasonRecords: (getSqlite().prepare(`
-      SELECT fs.*, s.id AS season_id, s.label AS season_label,
+      SELECT fs.*, s.id AS season_id, s.label AS season_label, s.key AS season_key,
         c.key AS competition_key, c.name AS competition_name, ${TEAM_SELECT}
       FROM (
         SELECT fs.*, ROW_NUMBER() OVER (PARTITION BY fs.season_id ORDER BY ${STANDING_ORDER})
@@ -790,6 +796,7 @@ export function getTeam(id: number): FootballTeamDetail | null {
       team: asTeam(standing, 'team_'),
       seasonId: standing.season_id as number,
       seasonLabel: standing.season_label as string,
+      seasonKey: standing.season_key as string,
       competitionKey: standing.competition_key as FootballCompetitionKey,
       competitionName: standing.competition_name as string,
       rank: (standing.rank as number) ?? null,
@@ -975,7 +982,7 @@ export function listMatches(filter: FootballMatchFilter = {}): FootballMatchSumm
     SELECT ${MATCH_SELECT} ${MATCH_FROM}
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY ${filter.watchedOnly ? 'j.watched_at DESC,' : ''} m.match_date ${filter.oldestFirst ? 'ASC' : 'DESC'},
-      COALESCE(m.kickoff_at,''), m.id DESC LIMIT ? OFFSET ?
+      COALESCE(m.kickoff_at,'') ${filter.oldestFirst ? 'ASC' : 'DESC'}, m.id ${filter.oldestFirst ? 'ASC' : 'DESC'} LIMIT ? OFFSET ?
   `).all(...args, limit, offset) as Row[]
   return rows.map(asMatch)
 }
@@ -1001,7 +1008,7 @@ function lineupsFor(matchId: number): FootballLineupEntry[] {
 
 function eventsFor(matchId: number): FootballMatchEvent[] {
   const rows = getSqlite().prepare(`
-    SELECT e.*,
+    SELECT e.*, e.person_name AS event_person_name, e.related_person_name AS event_related_person_name,
       p.id AS person_id_value, p.name AS person_name, p.role AS person_role,
       p.nationality AS person_nationality, p.image_path AS person_image_path,
       p.enrichment_state AS person_enrichment_state, p.quiz_pack AS person_quiz_pack,
@@ -1030,7 +1037,10 @@ function eventsFor(matchId: number): FootballMatchEvent[] {
     penalty: bool(row.penalty),
     scoreHome: (row.score_home as number) ?? null,
     scoreAway: (row.score_away as number) ?? null,
-    sortOrder: row.sort_order as number
+    sortOrder: row.sort_order as number,
+    source: (row.source as string) ?? null,
+    personName: (row.event_person_name as string) ?? null,
+    relatedPersonName: (row.event_related_person_name as string) ?? null
   }))
 }
 
@@ -1081,8 +1091,146 @@ export function getMatch(id: number): FootballMatchDetail | null {
     note: (row.journal_note as string) ?? null,
     media: derivedMediaForEntity('match', id),
     externalLinks: listExternalLinks('match', id),
-    sources: sourceRefs('match', id)
+    sources: sourceRefs('match', id),
+    tableBefore: tableBeforeMatch(row)
   }
+}
+
+/** The league table on the morning of a league match, from earlier results in its season. */
+function tableBeforeMatch(row: Row): FootballTableBefore | null {
+  const competitionKey = row.competition_key as FootballCompetitionKey
+  const config = FOOTBALL_COMPETITIONS.find((item) => item.key === competitionKey)
+  if (config?.format !== 'league') return null
+  const seasonRows = getSqlite().prepare(`
+    SELECT id, match_date, home_team_id, away_team_id, home_score, away_score, status
+    FROM football_match WHERE season_id=?
+  `).all(row.season_id) as Array<{
+    id: number; match_date: string; home_team_id: number; away_team_id: number
+    home_score: number | null; away_score: number | null; status: string
+  }>
+  const teamIds = [...new Set(seasonRows.flatMap((item) => [item.home_team_id, item.away_team_id]))]
+  const pointsForWin = footballPointsForWin(competitionKey, row.season_key as string)
+  const { lines, matchesCounted } = footballTableBefore(
+    seasonRows
+      .filter((item) => item.status === 'finished' || item.status === 'awarded')
+      .map((item) => ({
+        id: item.id,
+        matchDate: item.match_date,
+        homeTeamId: item.home_team_id,
+        awayTeamId: item.away_team_id,
+        homeScore: item.home_score,
+        awayScore: item.away_score
+      })),
+    row.match_date as string,
+    pointsForWin,
+    teamIds
+  )
+  const teams = new Map(teamsById(teamIds).map((team) => [team.id, team]))
+  return {
+    rows: lines.flatMap((line) => {
+      const team = teams.get(line.teamId)
+      return team ? [{
+        team,
+        position: line.position,
+        played: line.played,
+        won: line.won,
+        drawn: line.drawn,
+        lost: line.lost,
+        goalsFor: line.goalsFor,
+        goalsAgainst: line.goalsAgainst,
+        goalDifference: line.goalDifference,
+        points: line.points,
+        form: line.form
+      }] : []
+    }),
+    matchesCounted,
+    pointsForWin
+  }
+}
+
+/** A match counts toward watch progress once it was played (a fixture or a cancelled game never can be). */
+function playedStatus(status: string): boolean {
+  return status === 'finished' || status === 'awarded'
+}
+
+/** One club's matches in one season (all competitions sharing the key), oldest first. */
+function clubSeasonMatches(teamId: number, seasonKey: string): { matches: FootballMatchSummary[]; fullMatchIds: number[] } {
+  const rows = getSqlite().prepare(`
+    SELECT ${MATCH_SELECT},
+      EXISTS(SELECT 1 FROM football_media_link l JOIN football_media fm ON fm.id=l.media_id
+             WHERE l.entity_kind='match' AND l.entity_id=m.id AND fm.kind='fullMatch') AS has_full_match
+    ${MATCH_FROM}
+    WHERE m.season_id IN (SELECT id FROM football_season WHERE key=?)
+      AND (m.home_team_id=? OR m.away_team_id=?)
+    ORDER BY m.match_date, COALESCE(m.kickoff_at,''), m.id
+  `).all(seasonKey, teamId, teamId) as Row[]
+  return {
+    matches: rows.map(asMatch),
+    fullMatchIds: rows.filter((row) => row.has_full_match).map((row) => row.id as number)
+  }
+}
+
+function watchProgress(matches: FootballMatchSummary[]): { played: number; watched: number; next: FootballMatchSummary | null } {
+  const played = matches.filter((match) => playedStatus(match.status))
+  return {
+    played: played.length,
+    watched: played.filter((match) => match.watchedAt).length,
+    next: played.find((match) => !match.watchedAt) ?? null
+  }
+}
+
+/** Every match of one club in one season (all competitions sharing the key), oldest first. */
+export function clubSeason(teamId: number, seasonKey: string): FootballClubSeason | null {
+  const [team] = teamsById([teamId])
+  if (!team) return null
+  const { matches, fullMatchIds } = clubSeasonMatches(teamId, seasonKey)
+  const seasons = (getSqlite().prepare(`
+    SELECT DISTINCT s.key FROM football_season s
+    WHERE s.id IN (SELECT season_id FROM football_match WHERE home_team_id=?)
+       OR s.id IN (SELECT season_id FROM football_match WHERE away_team_id=?)
+  `).all(teamId, teamId) as Array<{ key: string }>).map((item) => item.key).sort()
+  const progress = watchProgress(matches)
+  return {
+    team,
+    seasonKey,
+    matches,
+    playedCount: progress.played,
+    watchedCount: progress.watched,
+    nextUnwatchedId: progress.next?.id ?? null,
+    fullMatchIds,
+    seasons,
+    competitionKeys: [...new Set(matches.map((match) => match.competitionKey))]
+  }
+}
+
+/**
+ * For each followed club: the season of its most recent journal activity, while that
+ * season still has played matches left to watch. Most recent activity first.
+ */
+export function continueWatching(limit = 4): FootballContinueWatching[] {
+  const latest = getSqlite().prepare(`
+    -- SQLite takes season_key from the row that holds MAX(j.updated_at).
+    SELECT f.entity_id AS team_id, s.key AS season_key, MAX(j.updated_at) AS last_activity
+    FROM football_match_journal j
+    JOIN football_match m ON m.id=j.match_id
+    JOIN football_season s ON s.id=m.season_id
+    JOIN football_favorite f ON f.entity_kind='team'
+      AND (f.entity_id=m.home_team_id OR f.entity_id=m.away_team_id)
+    WHERE j.watched_at IS NOT NULL
+    GROUP BY f.entity_id
+    ORDER BY last_activity DESC
+  `).all() as Array<{ team_id: number; season_key: string }>
+  const out: FootballContinueWatching[] = []
+  for (const item of latest) {
+    if (out.length >= limit) break
+    const [team] = teamsById([item.team_id])
+    if (!team) continue
+    const progress = watchProgress(clubSeasonMatches(item.team_id, item.season_key).matches)
+    if (progress.next) {
+      out.push({ team, seasonKey: item.season_key, watched: progress.watched, total: progress.played, next: progress.next })
+    }
+  }
+  return out
 }
 
 function topScorersForSeason(seasonId: number): FootballCurrentSnapshot['topScorers'] {
@@ -1254,10 +1402,26 @@ function historyHasLowerTiers(): boolean {
   `).get()
 }
 
+/**
+ * Archives installed before the FA Cup and League Cup were added hold the English
+ * league but neither cup; Continue setup then runs History again to fetch them.
+ */
+function historyMissingCups(): boolean {
+  // Matches, not seasons: the Wikipedia honours step creates cup season rows on its own.
+  const hasMatches = (key: string): boolean => !!getSqlite().prepare(`
+    SELECT 1 FROM football_match m
+    WHERE m.season_id IN (
+      SELECT s.id FROM football_season s JOIN football_competition c ON c.id=s.competition_id WHERE c.key=?
+    ) LIMIT 1
+  `).get(key)
+  return hasMatches('premier-league') && (!hasMatches('fa-cup') || !hasMatches('league-cup'))
+}
+
 export function setupState(): FootballSetupState {
   return {
-    history: historyHasLowerTiers() ? null : getSetting('football.setup.history') ?? null,
+    history: historyHasLowerTiers() || historyMissingCups() ? null : getSetting('football.setup.history') ?? null,
     detail: getSetting('football.setup.detail') ?? null,
+    events: getSetting('football.setup.events') ?? null,
     pictures: getSetting('football.setup.pictures') ?? null
   }
 }
@@ -1287,6 +1451,7 @@ export function overview(): FootballOverview {
     competitions,
     currentMatches: listMatches({ dateFrom: today, dateTo: today, limit: 100 }),
     recentJournal: listMatches({ watchedOnly: true, limit: 8 }),
+    continueWatching: continueWatching(),
     recentMedia: listMedia({ limit: 8 }),
     onThisDay: onThisDay(today.slice(5)),
     journal: journalStats(today.slice(0, 4)),
@@ -1348,6 +1513,42 @@ export function saveJournal(matchId: number, input: FootballJournalInput): void 
     ON CONFLICT(match_id) DO UPDATE SET watched_at=excluded.watched_at,
       rating=excluded.rating, note=excluded.note, updated_at=datetime('now')
   `).run(matchId, watchedAt, rating, note)
+}
+
+/**
+ * Writes only the journal fields present in `patch`; the rest keep their stored values,
+ * so quick successive edits (watched, then a rating) can never resend a stale field.
+ * A rating also marks the match watched when it has no watched date yet. A row left
+ * with nothing in it is removed.
+ */
+export function updateJournal(matchId: number, patch: FootballJournalInput): void {
+  const has = (key: keyof FootballJournalInput): boolean => Object.prototype.hasOwnProperty.call(patch, key)
+  const rating = patch.rating ?? null
+  if (has('rating') && rating != null && (rating < 0 || rating > 5 || Math.round(rating * 2) !== rating * 2)) {
+    throw new Error('Match ratings use half-star steps from 0 to 5')
+  }
+  const db = getSqlite()
+  if (!db.prepare(`SELECT 1 FROM football_match WHERE id=?`).get(matchId)) throw new Error('Match not found')
+  db.transaction(() => {
+    db.prepare(`INSERT OR IGNORE INTO football_match_journal (match_id) VALUES (?)`).run(matchId)
+    if (has('watchedAt')) {
+      db.prepare(`UPDATE football_match_journal SET watched_at=? WHERE match_id=?`).run(patch.watchedAt?.trim() || null, matchId)
+    }
+    if (has('rating')) {
+      db.prepare(`UPDATE football_match_journal SET rating=? WHERE match_id=?`).run(rating, matchId)
+      if (rating != null && !has('watchedAt')) {
+        db.prepare(`UPDATE football_match_journal SET watched_at=COALESCE(watched_at,?) WHERE match_id=?`).run(new Date().toISOString(), matchId)
+      }
+    }
+    if (has('note')) {
+      db.prepare(`UPDATE football_match_journal SET note=? WHERE match_id=?`).run(patch.note?.trim() || null, matchId)
+    }
+    db.prepare(`UPDATE football_match_journal SET updated_at=datetime('now') WHERE match_id=?`).run(matchId)
+    db.prepare(`
+      DELETE FROM football_match_journal
+      WHERE match_id=? AND watched_at IS NULL AND rating IS NULL AND note IS NULL
+    `).run(matchId)
+  })()
 }
 
 function mediaLinks(mediaId: number): FootballMedia['links'] {

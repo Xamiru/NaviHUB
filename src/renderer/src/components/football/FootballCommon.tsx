@@ -6,7 +6,7 @@ import CoverImage from '../CoverImage'
 import ParentBackLink from '../ParentBackLink'
 import { api } from '../../lib/api'
 import { qk } from '../../lib/queryKeys'
-import { formatFootballScore } from '@shared/football'
+import { footballFootageSource, footballSeasonRouteKey, formatFootballScore } from '@shared/football'
 import { mediaUrl, thumbUrl } from '@shared/mediaUrl'
 import {
   FOOTBALL_COMPETITION_IDENTITY,
@@ -260,7 +260,7 @@ export function FootballStars({ rating, className = 'text-sm' }: { rating: numbe
   if (rating == null) return null
   const percent = `${(Math.max(0, Math.min(5, rating)) / 5) * 100}%`
   return (
-    <span className={`relative inline-block whitespace-nowrap leading-none tracking-[0.1em] ${className}`} aria-label={`Rated ${rating} of 5`}>
+    <span className={`relative inline-block whitespace-nowrap leading-none tracking-[0.1em] ${className}`} role="img" aria-label={`Rated ${rating} of 5`}>
       <span className="text-ink-muted/45" aria-hidden="true">★★★★★</span>
       <span className="absolute inset-y-0 left-0 overflow-hidden text-signal-caution" style={{ width: percent }} aria-hidden="true">★★★★★</span>
     </span>
@@ -293,6 +293,16 @@ export function FootballRatingInput({ value, onChange }: { value: number | null;
   )
 }
 
+/** A match opened from a club season: the club rides along so Previous/Next stay in that club's list. */
+export function footballClubMatchPath(matchId: number, teamId: number): string {
+  return `/football/match/${matchId}?club=${teamId}`
+}
+
+/** One club's season across every competition. */
+export function footballClubSeasonPath(teamId: number, seasonKey: string): string {
+  return `/football/team/${teamId}/season/${footballSeasonRouteKey(seasonKey)}`
+}
+
 // Memoized: long match lists re-render on every tab or filter change of their page.
 export const FootballMatchRow = memo(function FootballMatchRow({ match }: { match: FootballMatchSummary }) {
   const score = formatFootballScore(match)
@@ -301,7 +311,7 @@ export const FootballMatchRow = memo(function FootballMatchRow({ match }: { matc
       to={`/football/match/${match.id}`}
       className="group block border-b border-line-subtle px-1 py-3 transition-colors last:border-0 hover:bg-surface-raised/45 sm:px-3"
     >
-      <span className="mb-2 flex items-center justify-between gap-3 text-[10px] uppercase tracking-[0.12em] text-ink-muted">
+      <span className="mb-2 flex items-center justify-between gap-3 text-xs uppercase tracking-[0.1em] text-ink-muted">
         <span className="flex min-w-0 items-center gap-2"><FootballFlag competitionKey={match.competitionKey} /><span className="truncate">{match.seasonLabel}{match.stageName ? ` / ${match.stageName}` : ''}</span></span>
         <span className="flex shrink-0 items-center gap-2 tabular-nums">{match.rating != null && <FootballStars rating={match.rating} className="text-[11px]" />}{match.matchDate}</span>
       </span>
@@ -387,7 +397,7 @@ export function FootballMediaShelf({ media }: { media: FootballMedia[] }) {
                 item.url ? void api.football.openExternalLink('website', item.url).catch(toastError) : undefined
               }
             >
-              Open
+              {item.url ? `Open on ${footballFootageSource(item.url)}` : 'Open'}
             </button>
           )}
         </div>
@@ -410,7 +420,7 @@ export function FootballSectionTitle({ title, detail }: { title: string; detail?
 export function FootballPanel({ title, children, className = '' }: { title: string; children: ReactNode; className?: string }) {
   return (
     <section className={`card p-4 ${className}`}>
-      <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted">{title}</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-[0.18em] text-ink-muted">{title}</h2>
       <div className="mt-3">{children}</div>
     </section>
   )

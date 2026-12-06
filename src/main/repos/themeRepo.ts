@@ -19,7 +19,15 @@ export function list(filter: ThemeSongFilter): ThemeSongEntry[] {
   // hand-built filter from widening the query to another type's rows.
   const { where, params } = buildWhere({ ...filter.media, mediaType: 'anime' })
 
-  if (filter.playableOnly !== false) {
+  if (filter.videoSavedOnly) {
+    // The saved rows are few: one uncorrelated read, not a probe per song.
+    where.push(
+      `ts.id IN (SELECT ts4.id FROM theme_video tv
+                 JOIN theme_song ts4 ON ts4.media_id = tv.media_id
+                                    AND ts4.external_id = tv.theme_external_id
+                 WHERE tv.file_path IS NOT NULL)`
+    )
+  } else if (filter.playableOnly !== false) {
     where.push('(ts.audio_url IS NOT NULL OR ts.audio_path IS NOT NULL)')
   }
   if (filter.songType === 'OP' || filter.songType === 'ED') {
@@ -73,6 +81,7 @@ export function list(filter: ThemeSongFilter): ThemeSongEntry[] {
     )
     .all(...params) as Record<string, unknown>[]
 
+  const saved = savedVideoThemeIds()
   const byId = new Map<number, ThemeSongEntry>()
   for (const r of rows) {
     const tid = r.ts_id as number
@@ -86,6 +95,7 @@ export function list(filter: ThemeSongFilter): ThemeSongEntry[] {
         audioUrl: (r.audio_url as string) ?? null,
         audioPath: (r.audio_path as string) ?? null,
         favorite: !!r.favorite,
+        videoSaved: saved.has(tid),
         mediaId: r.media_id as number,
         animeTitle: r.anime_title as string,
         coverPath: (r.cover_path as string) ?? null,
@@ -117,6 +127,20 @@ export function favorite(themeId: number): boolean {
 // Header counts for the Songs page: how much of the library it can play at all,
 // and how much of that is hearted. Deliberately unfiltered — like mediaRepo's
 // facets, these are the "of N" denominators the active filters narrow.
+// Songs with a downloaded video. Saved videos are few, so this reads them whole
+// rather than probing theme_video once per listed song.
+export function savedVideoThemeIds(): Set<number> {
+  const ids = getSqlite()
+    .prepare(
+      `SELECT DISTINCT ts.id FROM theme_video tv
+       JOIN theme_song ts ON ts.media_id = tv.media_id AND ts.external_id = tv.theme_external_id
+       WHERE tv.file_path IS NOT NULL`
+    )
+    .pluck()
+    .all() as number[]
+  return new Set(ids)
+}
+
 export function counts(): { total: number; playable: number; favorites: number } {
   const row = getSqlite()
     .prepare(

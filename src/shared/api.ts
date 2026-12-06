@@ -411,6 +411,7 @@ import type {
   FootballExternalProvider,
   FootballJournalInput,
   FootballMatchDetail,
+  FootballClubSeason,
   FootballMatchFilter,
   FootballMatchSummary,
   FootballMedia,
@@ -777,6 +778,12 @@ export interface NaviApi {
     health(mediaId: number): Promise<AchievementHealth>
     // Opens the linked executable's folder in the system file manager.
     openGameFolder(mediaId: number): Promise<void>
+    // DLC sections: name a set of achievements, rename, or ungroup (the
+    // achievements return to the base game). createGroups is all or nothing
+    // and returns the new ids in order.
+    createGroups(mediaId: number, groups: { name: string; achievementIds: number[] }[]): Promise<number[]>
+    renameGroup(groupId: number, name: string): Promise<void>
+    deleteGroup(groupId: number): Promise<void>
     // One-click achievement saving for a game already running Goldberg: writes
     // a complete steam_settings/achievements.json beside its DLL (never touching
     // the DLL), backing up the release's own list once.
@@ -1795,6 +1802,8 @@ export interface NaviApi {
     person(id: number): Promise<FootballPersonDetail | null>
     matches(filter?: FootballMatchFilter): Promise<FootballMatchSummary[]>
     match(id: number): Promise<FootballMatchDetail | null>
+    /** One club's matches in one season across every competition, oldest first. */
+    clubSeason(teamId: number, seasonKey: string): Promise<FootballClubSeason | null>
     current(
       competitionKey?: FootballCompetitionKey | null,
       dateFrom?: string | null,
@@ -1804,6 +1813,8 @@ export interface NaviApi {
 
     setFavorite(kind: FootballEntityKind, entityId: number, favorite: boolean): Promise<void>
     saveJournal(matchId: number, input: FootballJournalInput): Promise<void>
+    /** Writes only the fields present; a rating also marks the match watched. */
+    updateJournal(matchId: number, patch: FootballJournalInput): Promise<void>
 
     media(filter?: {
       kind?: FootballMedia['kind'] | null

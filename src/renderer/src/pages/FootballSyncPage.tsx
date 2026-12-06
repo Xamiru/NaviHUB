@@ -24,8 +24,9 @@ function careerLine(person: FootballConflictCandidate): string {
 }
 
 const SETUP_STEPS: Array<{ key: FootballSetupStep; title: string; body: string }> = [
-  { key: 'history', title: 'Match history', body: 'Every result, table, champion and scorer from the free sources back to 1888, plus this season\'s fixtures and results. About five minutes.' },
+  { key: 'history', title: 'Match history', body: 'Every result, table and champion from the free sources back to 1888, the FA Cup and League Cup up to the latest season openfootball has published, plus this season\'s fixtures and results. About five minutes.' },
   { key: 'detail', title: 'Match detail', body: 'Lineups, assists, cards, substitutions, referees, formations and transfers from 2012 on. About eight minutes and a 230 MB download.' },
+  { key: 'events', title: 'Scorers, cards and substitutions', body: 'Scorers with minutes for every league, cup and European match from the 1990s, and cards and substitutions for the four big leagues from 2000/01 to 2011/12 (schochastics/football-data, ODC-By). Matches with Transfermarkt detail keep it. About a 55 MB download and a few minutes.' },
   { key: 'pictures', title: 'Pictures and facts', body: 'Club crests, competition logos, player photos, club colours, stadiums, managers and careers. Runs for a few hours in the background.' }
 ]
 
@@ -148,7 +149,7 @@ export default function FootballSyncPage() {
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-ink-secondary">Setup complete. Run it again now and then for new seasons, fixes and pictures.</p>
-              <button className="btn-ghost" onClick={() => start({ kind: 'setup', setupSteps: ['history', 'detail', 'pictures'] })}>Refresh everything</button>
+              <button className="btn-ghost" onClick={() => start({ kind: 'setup', setupSteps: SETUP_STEPS.map((step) => step.key) })}>Refresh everything</button>
             </div>
           )}
           {data.status.state === 'error' && <p className="mt-3 text-sm text-signal-anomaly">Last run stopped: {data.status.message}</p>}

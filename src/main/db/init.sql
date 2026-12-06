@@ -190,6 +190,27 @@ CREATE TABLE IF NOT EXISTS achievement_progress (
   updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- DLC sections of a set. Steam's list has no DLC field; a DLC's achievements
+-- sit in a run at the end of the base game's list, so the tab suggests groups
+-- and the user names each one ("Hearts of Stone"). A label on public data, not
+-- what the user earned, so it survives an export like the set itself. Members
+-- cascade with their achievement; a group left empty by a re-fetch prune or an
+-- identity change is removed by achievementRepo.
+CREATE TABLE IF NOT EXISTS achievement_group (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  media_id   INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_achievement_group_media ON achievement_group(media_id);
+
+-- One row per grouped achievement (absent = base game).
+CREATE TABLE IF NOT EXISTS achievement_group_member (
+  achievement_id INTEGER PRIMARY KEY REFERENCES achievement(id) ON DELETE CASCADE,
+  group_id       INTEGER NOT NULL REFERENCES achievement_group(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_achievement_group_member_group ON achievement_group_member(group_id);
+
 CREATE TABLE IF NOT EXISTS person (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   name            TEXT NOT NULL,
@@ -1826,7 +1847,12 @@ CREATE TABLE IF NOT EXISTS football_event (
   penalty           INTEGER NOT NULL DEFAULT 0,
   score_home        INTEGER,
   score_away        INTEGER,
-  sort_order        INTEGER NOT NULL DEFAULT 0
+  sort_order        INTEGER NOT NULL DEFAULT 0,
+  -- The match-detail overlay's own rows ('schochastics'); every other writer leaves NULL.
+  source            TEXT,
+  -- Shown when no person row is linked (a short name a name-only source could not match).
+  person_name       TEXT,
+  related_person_name TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_football_event_match ON football_event(match_id, sort_order);
 CREATE INDEX IF NOT EXISTS idx_football_event_person ON football_event(person_id);

@@ -233,9 +233,15 @@ export default function FootballCurrentPage() {
               With a free API-Football key in Settings, a refresh adds same-day scores, lineups and top scorers within its daily limit
               ({tableQuery.data?.quota.remaining ?? 0} of {tableQuery.data?.quota.limit ?? 0} requests left today).
             </p>
-            <button className="btn-ghost mt-3" disabled={running} onClick={() => update('current')}>
-              Refresh {competition ? FOOTBALL_COMPETITIONS.find((item) => item.key === competition)?.shortName : 'all competitions'} from API-Football
-            </button>
+            {competition === 'fa-cup' || competition === 'league-cup' ? (
+              <p className="mt-3 text-xs text-ink-muted">
+                API-Football has no source for this cup; Match history on the Football setup page updates it from OpenFootball.
+              </p>
+            ) : (
+              <button className="btn-ghost mt-3" disabled={running} onClick={() => update('current')}>
+                Refresh {competition ? FOOTBALL_COMPETITIONS.find((item) => item.key === competition)?.shortName : 'all competitions'} from API-Football
+              </button>
+            )}
             {tableQuery.data?.entitlement?.message && <p className="mt-3 text-xs text-ink-muted">{tableQuery.data.entitlement.message}</p>}
             <div className="mt-3"><FootballCoverageStrip coverage={tableQuery.data?.coverage ?? []} /></div>
           </details>

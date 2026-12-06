@@ -12,7 +12,7 @@ import { qk } from '../lib/queryKeys'
 import { usePersistedState } from '../lib/navState'
 import { useDebouncedValue } from '../lib/hooks'
 import { confirmDialog } from '../lib/confirm'
-import { FOOTBALL_MEDIA_KINDS } from '@shared/football'
+import { FOOTBALL_MEDIA_KINDS, footballFootageTitle } from '@shared/football'
 import type { FootballEntityKind, FootballMatchSummary, FootballMediaKind } from '@shared/types'
 import {
   FootballFlag,
@@ -112,10 +112,13 @@ export default function FootballMediaPage() {
     consumedMatch.current = rawMatch
     setShowAttach(true)
     setTab('media')
+    // Footage attached from a match is almost always the full game. Set before the
+    // fetch so a kind the user picks meanwhile is not overwritten.
+    setKind('fullMatch')
     api.football.match(matchId).then((match) => {
       if (!match) return
       setLinks([{ entityKind: 'match', entityId: match.id, label: `${match.home.name} vs ${match.away.name}` }])
-      setTitle((current) => current || `${match.home.name} vs ${match.away.name}`)
+      setTitle((current) => current || footballFootageTitle(match))
     })
   }, [params])
 

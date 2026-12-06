@@ -89,6 +89,14 @@ export function setFilePath(videoId: number, filePath: string | null): boolean {
 
 // The saved copies of a title's videos, read before the title is deleted: the
 // rows cascade with it, the files do not.
+// Every downloaded video's path, for the Songs page's count and size.
+export function savedFiles(): string[] {
+  return getSqlite()
+    .prepare('SELECT file_path FROM theme_video WHERE file_path IS NOT NULL')
+    .pluck()
+    .all() as string[]
+}
+
 export function savedFilesForMedia(mediaId: number): string[] {
   return getSqlite()
     .prepare('SELECT file_path FROM theme_video WHERE media_id = ? AND file_path IS NOT NULL')

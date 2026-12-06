@@ -551,6 +551,7 @@ export const qk = {
     matches: (filter: import('@shared/types').FootballMatchFilter) =>
       ['football', 'matches', filter] as const,
     match: (id: number) => ['football', 'match', id] as const,
+    clubSeason: (teamId: number, seasonKey: string) => ['football', 'clubSeason', teamId, seasonKey] as const,
     current: (
       key?: import('@shared/types').FootballCompetitionKey | null,
       from?: string | null,

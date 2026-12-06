@@ -85,59 +85,8 @@ export interface SourceSlice {
   matches: SourceMatch[]
 }
 
-export interface FootballLedgerRow {
-  teamId: number
-  played: number
-  won: number
-  drawn: number
-  lost: number
-  goalsFor: number
-  goalsAgainst: number
-  goalDifference: number
-  points: number
-}
-
-export { footballPointsForWin } from '@shared/football'
-
-export function buildFootballLedger(
-  matches: Array<{ homeTeamId: number; awayTeamId: number; homeScore: number; awayScore: number }>,
-  pointsForWin: number
-): FootballLedgerRow[] {
-  const rows = new Map<number, FootballLedgerRow>()
-  const rowFor = (teamId: number): FootballLedgerRow => {
-    const existing = rows.get(teamId)
-    if (existing) return existing
-    const created = { teamId, played: 0, won: 0, drawn: 0, lost: 0, goalsFor: 0, goalsAgainst: 0, goalDifference: 0, points: 0 }
-    rows.set(teamId, created)
-    return created
-  }
-  for (const match of matches) {
-    const home = rowFor(match.homeTeamId)
-    const away = rowFor(match.awayTeamId)
-    home.played++
-    away.played++
-    home.goalsFor += match.homeScore
-    home.goalsAgainst += match.awayScore
-    away.goalsFor += match.awayScore
-    away.goalsAgainst += match.homeScore
-    if (match.homeScore === match.awayScore) {
-      home.drawn++
-      away.drawn++
-      home.points++
-      away.points++
-    } else if (match.homeScore > match.awayScore) {
-      home.won++
-      away.lost++
-      home.points += pointsForWin
-    } else {
-      away.won++
-      home.lost++
-      away.points += pointsForWin
-    }
-  }
-  for (const row of rows.values()) row.goalDifference = row.goalsFor - row.goalsAgainst
-  return [...rows.values()]
-}
+export { footballPointsForWin, buildFootballLedger } from '@shared/football'
+export type { FootballLedgerRow } from '@shared/football'
 
 export function assertBoundedArchive(bytes: number, limit = FOOTBALL_ARCHIVE_LIMIT): void {
   if (!Number.isFinite(bytes) || bytes < 0) throw new Error('Invalid source archive size')
@@ -281,6 +230,43 @@ function scoreFromCells(
   return score ? [Number(score[1]), Number(score[2])] : null
 }
 
+// Spellings in the cup files that differ from england.csv for the same club; without
+// this a club's cup ties would land on a second team row.
+const ENGSOCCER_NAME_FIXES: Record<string, string> = {
+  'Brighton and Hove Albion': 'Brighton & Hove Albion'
+}
+
+function engsoccerClubName(value: string | null): string | null {
+  return value ? ENGSOCCER_NAME_FIXES[value] ?? value : value
+}
+
+/** engsoccerdata cup round codes as stage names the knockout bracket reads. */
+export function engsoccerCupStage(round: string | null): string | null {
+  const value = round?.trim().toLocaleLowerCase('en')
+  if (!value) return null
+  if (value === 'f' || value === 'final') return 'Final'
+  if (value === 's' || value === 'semi' || value === 'sf') return 'Semi-final'
+  if (value === 'q' || value === 'qf') return 'Quarter-final'
+  if (/^\d+$/.test(value)) return `Round ${value}`
+  return round
+}
+
+/** Every club (by engsoccerdata team id) in parsed matches. */
+export function engsoccerTeamIds(matches: SourceMatch[]): Set<string> {
+  return new Set(matches.flatMap((match) => [match.home.sourceId, match.away.sourceId]))
+}
+
+/**
+ * Cup ties in which at least one side has an English top-flight season: thousands of
+ * non-league-only clubs would otherwise flood the directory, search and quizzes. Every
+ * final stays, so an early winner (Wanderers, Royal Engineers) has the match the
+ * Wikipedia honours name it for.
+ */
+export function keepTopFlightTies(matches: SourceMatch[], topFlight: Set<string>): SourceMatch[] {
+  return matches.filter((match) =>
+    match.stage === 'Final' || topFlight.has(match.home.sourceId) || topFlight.has(match.away.sourceId))
+}
+
 export function parseEngsoccerCsv(input: {
   text: string
   competitionKey: FootballCompetitionKey
@@ -306,26 +292,33 @@ export function parseEngsoccerCsv(input: {
   const aetHomeCol = headerIndex(headers, ['tothgoal', 'aethgoal', 'home_extra_time'], false)
   const aetAwayCol = headerIndex(headers, ['totvgoal', 'aetvgoal', 'away_extra_time'], false)
   const pensCol = headerIndex(headers, ['pens', 'penalties'], false)
-  const penHomeCol = headerIndex(headers, ['home_penalties', 'hpen'], false)
-  const penAwayCol = headerIndex(headers, ['away_penalties', 'vpen'], false)
+  const penHomeCol = headerIndex(headers, ['home_penalties', 'hpen', 'hp'], false)
+  const penAwayCol = headerIndex(headers, ['away_penalties', 'vpen', 'vp'], false)
+  const nonMatchCol = headerIndex(headers, ['nonmatch'], false)
+  const cup = input.competitionKey === 'fa-cup' || input.competitionKey === 'league-cup'
   const tierCol = headerIndex(headers, ['tier'], false)
   const roundCol = headerIndex(headers, ['round', 'matchday'], false)
   return rows.slice(1).flatMap((row, index) => {
     if (input.tierOneOnly && tierCol >= 0 && integer(cell(row, tierCol)) !== 1) return []
+    // A bye, walkover or voided tie in the cup files is not a match that was played.
+    const nonMatch = cell(row, nonMatchCol)
+    if (nonMatch && !/^n\/?a$/i.test(nonMatch)) return []
     const dateRaw = cell(row, dateCol)
     const seasonRaw = cell(row, seasonCol)
-    const homeName = cell(row, homeCol)
-    const awayName = cell(row, awayCol)
+    const homeName = engsoccerClubName(cell(row, homeCol))
+    const awayName = engsoccerClubName(cell(row, awayCol))
     if (!dateRaw || !seasonRaw || !homeName || !awayName) return []
     const score = resultFromCells(cell(row, ftCol), cell(row, hgCol), cell(row, agCol))
     const halfTime = scoreFromCells(cell(row, htCol), cell(row, hthgCol), cell(row, htagCol))
     const aetValue = cell(row, aetCol)
-    const hasExtraTime = aetValue != null && !/^n\/?a|false|0$/i.test(aetValue)
+    const hasExtraTime = aetValue != null && !/^(?:n\/?a|false|0)$/i.test(aetValue)
     const extraTime = hasExtraTime
       ? scoreFromCells(aetValue, cell(row, aetHomeCol), cell(row, aetAwayCol))
       : null
+    // The cup files' `pens` text is winner-first ("5-4 Arsenal"); only their home/visitor
+    // columns give the shoot-out in home-away order.
     const penalties = scoreFromCells(
-      cell(row, pensCol),
+      cup ? null : cell(row, pensCol),
       cell(row, penHomeCol),
       cell(row, penAwayCol)
     )
@@ -339,7 +332,9 @@ export function parseEngsoccerCsv(input: {
       date,
       home: { sourceId: normalizeFootballName(homeName), name: homeName, country: null, national: false },
       away: { sourceId: normalizeFootballName(awayName), name: awayName, country: null, national: false },
-      stage: input.competitionKey === 'champions-league' ? cell(row, roundCol) : null,
+      stage: input.competitionKey === 'champions-league'
+        ? cell(row, roundCol)
+        : cup ? engsoccerCupStage(cell(row, roundCol)) : null,
       round: cell(row, roundCol),
       status: score.status,
       homeScore: extraTime?.[0] ?? score.home,
@@ -525,6 +520,109 @@ function openFootballTextDate(value: string, seasonKey: string): string | null {
     .indexOf(named[1].slice(0, 3).toLocaleLowerCase('en')) + 1
   const year = named[3] ? Number(named[3]) : month >= 7 ? bounds.start : bounds.end
   return `${year}-${String(month).padStart(2, '0')}-${named[2].padStart(2, '0')}`
+}
+
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 }
+
+/** openfootball/england cup round headers as the stage names the knockout bracket reads. */
+function englandCupStage(header: string): string {
+  const value = header.trim()
+  if (/^final$/i.test(value)) return 'Final'
+  if (/^semi-?finals?$/i.test(value)) return 'Semi-final'
+  if (/^quarter-?finals?$/i.test(value)) return 'Quarter-final'
+  return value
+}
+
+function scorePairText(value: string): [number, number] | null {
+  const match = value.match(/(\d+)-(\d+)/)
+  return match ? [Number(match[1]), Number(match[2])] : null
+}
+
+/**
+ * openfootball/england `facup.txt` / `eflcup.txt` (Football.TXT, 2018-19 onward):
+ * `▪ Round 1` / `▪ Quarterfinals` headers, date lines (`Fri Nov 3 2023`, the year only at
+ * the first date and the turn of the year), match lines with an optional kick-off time and
+ * scores `A-B (ht)`, `A-B a.e.t. (ft[, ht])`, `P-Q pen. [A-B a.e.t.] (ft[, ht])`. Cancelled
+ * and awarded fixtures are skipped. Goals are not in these files.
+ */
+export function parseOpenFootballEnglandCup(input: {
+  text: string
+  competitionKey: FootballCompetitionKey
+  seasonKey: string
+  sourceUrl: string
+  fingerprint: string
+}): SourceMatch[] {
+  assertBoundedArchive(Buffer.byteLength(input.text))
+  const start = Number(input.seasonKey.slice(0, 4))
+  let stage: string | null = null
+  let date: string | null = null
+  const out: SourceMatch[] = []
+  input.text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.replace(/\s+$/, '')
+    if (!line.trim() || line.trim().startsWith('#') || line.startsWith('=')) return
+    const header = line.match(/^\s*▪\s*(.+)$/)
+    if (header) {
+      stage = englandCupStage(header[1])
+      return
+    }
+    const dateLine = line.match(/^\s*(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+([A-Za-z]{3})\s+(\d{1,2})(?:\s+(\d{4}))?\s*$/)
+    if (dateLine) {
+      const month = MONTHS[dateLine[1].toLocaleLowerCase('en')]
+      if (!month) return
+      // A yearless July or August date after the turn of the year is a late finish
+      // (2019/20 ended in August 2020), not the start of the season.
+      const year = dateLine[3]
+        ? Number(dateLine[3])
+        : month >= 7 && !(date && Number(date.slice(0, 4)) > start) ? start : start + 1
+      date = isoDate(`${year}-${String(month).padStart(2, '0')}-${dateLine[2].padStart(2, '0')}`)
+      return
+    }
+    const match = line.match(/^\s+(?:\d{1,2}[:.]\d{2}\s+)?(.+?)\s+v\s+(.+?)\s{2,}(\S.*)$/)
+    if (!match || !date) return
+    const homeName = match[1].trim()
+    const awayName = match[2].trim()
+    const tail = match[3].trim()
+    if (tail.startsWith('[')) return
+    const pens = tail.match(/^(\d+)-(\d+)\s+pen\.\s*(.*)$/)
+    const rest = pens ? pens[3] : tail
+    const aet = rest.match(/^(\d+)-(\d+)\s+a\.e\.t\.\s*(.*)$/)
+    const bracket = (aet ? aet[3] : rest).match(/\(([^)]*)\)/)
+    const inBracket = bracket ? bracket[1].split(',').map((part) => scorePairText(part)).filter((pair): pair is [number, number] => !!pair) : []
+    const lead = (aet ? null : rest.replace(/\(.*$/, '').trim()) || null
+    const extraTime: [number, number] | null = aet ? [Number(aet[1]), Number(aet[2])] : null
+    // Full time: a lead score ("1-1 (0-1)", also after "4-2 pen."), else after extra time or
+    // a bare "pen. (ft, ht)" the first bracket pair; half time is whatever pair follows it.
+    const leadScore = lead ? scorePairText(lead) : null
+    const fullTime = leadScore ?? inBracket[0] ?? null
+    if (!fullTime) return
+    const halfTime = leadScore ? inBracket[0] ?? null : inBracket.length > 1 ? inBracket[inBracket.length - 1] : null
+    const seasonKey = input.seasonKey
+    out.push({
+      sourceId: `${seasonKey}:${date}:${normalizeFootballName(homeName)}:${normalizeFootballName(awayName)}`,
+      competitionKey: input.competitionKey,
+      seasonKey,
+      seasonLabel: seasonKey,
+      date,
+      home: { sourceId: normalizeFootballName(homeName), name: homeName, country: null, national: false },
+      away: { sourceId: normalizeFootballName(awayName), name: awayName, country: null, national: false },
+      stage,
+      round: stage,
+      status: 'finished',
+      homeScore: extraTime?.[0] ?? fullTime[0],
+      awayScore: extraTime?.[1] ?? fullTime[1],
+      homeHalfTime: halfTime?.[0] ?? null,
+      awayHalfTime: halfTime?.[1] ?? null,
+      homeExtraTime: extraTime?.[0] ?? null,
+      awayExtraTime: extraTime?.[1] ?? null,
+      homePenalties: pens ? Number(pens[1]) : null,
+      awayPenalties: pens ? Number(pens[2]) : null,
+      goals: null,
+      source: 'openfootball',
+      sourceUrl: input.sourceUrl,
+      rawFingerprint: `${input.fingerprint}:${index + 1}`
+    })
+  })
+  return out
 }
 
 export function parseOpenFootballTxt(input: {

@@ -237,6 +237,38 @@ export const achievementProgress = sqliteTable('achievement_progress', {
   updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`)
 })
 
+// User-named DLC sections of a set. Canonical (a label on public data).
+export const achievementGroup = sqliteTable(
+  'achievement_group',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    mediaId: integer('media_id')
+      .notNull()
+      .references(() => mediaItem.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    sortOrder: integer('sort_order').notNull().default(0)
+  },
+  (t) => ({
+    byMedia: index('idx_achievement_group_media').on(t.mediaId)
+  })
+)
+
+// Row present = the achievement belongs to that group; absent = base game.
+export const achievementGroupMember = sqliteTable(
+  'achievement_group_member',
+  {
+    achievementId: integer('achievement_id')
+      .primaryKey()
+      .references(() => achievement.id, { onDelete: 'cascade' }),
+    groupId: integer('group_id')
+      .notNull()
+      .references(() => achievementGroup.id, { onDelete: 'cascade' })
+  },
+  (t) => ({
+    byGroup: index('idx_achievement_group_member_group').on(t.groupId)
+  })
+)
+
 // ---------------------------------------------------------------------------
 // person — voice actors, directors, authors, actors…
 // ---------------------------------------------------------------------------
@@ -2238,7 +2270,10 @@ export const footballEvent = sqliteTable(
     penalty: integer('penalty').notNull().default(0),
     scoreHome: integer('score_home'),
     scoreAway: integer('score_away'),
-    sortOrder: integer('sort_order').notNull().default(0)
+    sortOrder: integer('sort_order').notNull().default(0),
+    source: text('source'),
+    personName: text('person_name'),
+    relatedPersonName: text('related_person_name')
   },
   (t) => ({
     byMatch: index('idx_football_event_match').on(t.matchId, t.sortOrder),

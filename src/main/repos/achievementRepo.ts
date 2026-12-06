@@ -1,9 +1,10 @@
 import { getSqlite } from '../db/connection'
-import { rarityTier } from '../achievementsCore'
+import { rarityTier, suggestDlcGroups } from '../achievementsCore'
 import { MAX_RECENT_UNLOCKS } from '@shared/achievements'
 import { isPlatformKey } from '@shared/emulation/platforms'
 import type {
   AchievementGameProgress,
+  AchievementGroup,
   AchievementListPayload,
   AchievementNameStatus,
   AchievementProvider,
@@ -49,15 +50,18 @@ function mapAchievement(r: any): AchievementRow {
     progress:
       r.unlocked_at == null && r.progress_current != null && r.progress_max != null
         ? { current: r.progress_current, max: r.progress_max }
-        : null
+        : null,
+    groupId: r.group_id ?? null
   }
 }
 
 const ROW_SQL = `SELECT a.*, u.unlocked_at, u.source AS unlock_source,
-                        p.current AS progress_current, p.max AS progress_max
+                        p.current AS progress_current, p.max AS progress_max,
+                        gm.group_id
                    FROM achievement a
                    LEFT JOIN achievement_unlock u ON u.achievement_id = a.id
-                   LEFT JOIN achievement_progress p ON p.achievement_id = a.id`
+                   LEFT JOIN achievement_progress p ON p.achievement_id = a.id
+                   LEFT JOIN achievement_group_member gm ON gm.achievement_id = a.id`
 
 function mapEvent(r: any): AchievementUnlockEvent {
   return {
@@ -286,6 +290,16 @@ function upsertSchemaInDb(
     const renumber = db.prepare('UPDATE achievement SET sort_order = ? WHERE id = ?')
     rest.forEach((r, i) => renumber.run(rows.length + i, r.id))
   }
+  // A prune or an identity change can leave a DLC section with no members.
+  pruneEmptyGroups(db, mediaId)
+}
+
+function pruneEmptyGroups(db: SqliteDb, mediaId: number): void {
+  db.prepare(
+    `DELETE FROM achievement_group
+      WHERE media_id = ?
+        AND NOT EXISTS (SELECT 1 FROM achievement_group_member m WHERE m.group_id = achievement_group.id)`
+  ).run(mediaId)
 }
 
 // The whole set in one transaction (the importer posture): upsert every row,
@@ -419,13 +433,91 @@ export function healthRow(mediaId: number): {
   }
 }
 
+export function listGroups(mediaId: number): AchievementGroup[] {
+  return getSqlite()
+    .prepare(
+      `SELECT g.id, g.name,
+              COUNT(m.achievement_id) AS total,
+              COUNT(u.achievement_id) AS unlocked
+         FROM achievement_group g
+         LEFT JOIN achievement_group_member m ON m.group_id = g.id
+         LEFT JOIN achievement_unlock u ON u.achievement_id = m.achievement_id
+        WHERE g.media_id = ?
+        GROUP BY g.id
+        ORDER BY g.sort_order, g.id`
+    )
+    .all(mediaId) as AchievementGroup[]
+}
+
 export function listPayload(mediaId: number): AchievementListPayload {
+  const achievements = listForMedia(mediaId)
+  const groups = listGroups(mediaId)
   return {
     eligible: isEligible(mediaId),
     tracking: getTracking(mediaId),
     summary: summaryFor(mediaId),
-    achievements: listForMedia(mediaId)
+    achievements,
+    groups,
+    groupSuggestions: groups.length ? [] : suggestDlcGroups(listInProviderOrder(mediaId))
   }
+}
+
+// Puts achievements of one title into new named DLC sections, moving any
+// that were in another section; a section left empty goes. All or nothing, so
+// naming several suggestions never leaves half of them made (the suggestions
+// disappear once any section exists). Ids that are not this title's are
+// ignored, so a stale renderer list cannot reach another set.
+export function createGroups(
+  mediaId: number,
+  groups: readonly { name: string; achievementIds: readonly number[] }[]
+): number[] {
+  const db = getSqlite()
+  return db.transaction(() => {
+    const own = new Set(
+      (db.prepare('SELECT id FROM achievement WHERE media_id = ?').all(mediaId) as { id: number }[]).map(
+        (r) => r.id
+      )
+    )
+    const insert = db.prepare('INSERT INTO achievement_group (media_id, name, sort_order) VALUES (?, ?, ?)')
+    const put = db.prepare(
+      `INSERT INTO achievement_group_member (achievement_id, group_id) VALUES (?, ?)
+       ON CONFLICT(achievement_id) DO UPDATE SET group_id = excluded.group_id`
+    )
+    const made: number[] = []
+    for (const g of groups) {
+      const label = g.name.trim()
+      if (!label) throw new Error('Give the group a name.')
+      const ids = [...new Set(g.achievementIds)].filter((id) => own.has(id))
+      if (!ids.length) throw new Error('Pick at least one achievement of this title.')
+      const next = db
+        .prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM achievement_group WHERE media_id = ?')
+        .get(mediaId) as { n: number }
+      const groupId = Number(insert.run(mediaId, label, next.n).lastInsertRowid)
+      for (const id of ids) put.run(id, groupId)
+      made.push(groupId)
+    }
+    pruneEmptyGroups(db, mediaId)
+    return made
+  })()
+}
+
+export function createGroup(mediaId: number, name: string, achievementIds: readonly number[]): number {
+  return createGroups(mediaId, [{ name, achievementIds }])[0]
+}
+
+// Both throw for a section that is gone (a re-fetch pruned it since the tab
+// loaded), so the tab reports it instead of a silent no-op.
+export function renameGroup(groupId: number, name: string): void {
+  const label = name.trim()
+  if (!label) throw new Error('Give the group a name.')
+  const r = getSqlite().prepare('UPDATE achievement_group SET name = ? WHERE id = ?').run(label, groupId)
+  if (!r.changes) throw new Error('That section no longer exists.')
+}
+
+// Ungroup: the section goes and its achievements return to the base game.
+export function deleteGroup(groupId: number): void {
+  const r = getSqlite().prepare('DELETE FROM achievement_group WHERE id = ?').run(groupId)
+  if (!r.changes) throw new Error('That section no longer exists.')
 }
 
 export type UnlockInput = { apiName: string; unlockedAtMs: number | null }
@@ -699,6 +791,7 @@ export function disable(mediaId: number): void {
   db.transaction(() => {
     // achievement_unlock goes by CASCADE off achievement.
     db.prepare('DELETE FROM achievement WHERE media_id = ?').run(mediaId)
+    db.prepare('DELETE FROM achievement_group WHERE media_id = ?').run(mediaId)
     db.prepare('DELETE FROM achievement_game WHERE media_id = ?').run(mediaId)
   })()
 }

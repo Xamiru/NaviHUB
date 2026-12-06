@@ -491,6 +491,8 @@ const COMPETITION_ARTICLES: Record<string, string> = {
   'la-liga': 'La Liga',
   'serie-a': 'Serie A',
   bundesliga: 'Bundesliga',
+  'fa-cup': 'FA Cup',
+  'league-cup': 'EFL Cup',
   'champions-league': 'UEFA Champions League',
   'europa-league': 'UEFA Europa League',
   'conference-league': 'UEFA Conference League',

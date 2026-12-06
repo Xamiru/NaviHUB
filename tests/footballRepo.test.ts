@@ -54,8 +54,8 @@ beforeEach(() => {
 })
 
 describe('Football repository', () => {
-  it('seeds exactly nine frozen competitions and their recognized eras', () => {
-    expect(football.listCompetitions()).toHaveLength(9)
+  it('seeds exactly eleven frozen competitions and their recognized eras', () => {
+    expect(football.listCompetitions()).toHaveLength(11)
     expect(football.getCompetition('premier-league')?.eras.map((era) => era.name)).toContain('Football League First Division')
     expect(football.getCompetition('champions-league')?.lineageNote).toMatch(/European Cup/)
   })
@@ -599,10 +599,17 @@ describe('Football repository', () => {
   })
 
   it('reports when each setup step last finished', () => {
-    expect(football.setupState()).toEqual({ history: null, detail: null, pictures: null })
+    expect(football.setupState()).toEqual({ history: null, detail: null, events: null, pictures: null })
     db.prepare(`INSERT INTO settings (key,value) VALUES ('football.setup.detail','2026-09-28T10:00:00.000Z')`).run()
-    expect(football.overview().setup).toEqual({ history: null, detail: '2026-09-28T10:00:00.000Z', pictures: null })
+    expect(football.overview().setup).toEqual({ history: null, detail: '2026-09-28T10:00:00.000Z', events: null, pictures: null })
     db.prepare(`INSERT INTO settings (key,value) VALUES ('football.setup.history','2026-09-28T09:00:00.000Z')`).run()
+    // The seeded league season alone reads as an archive from before the cups were added.
+    expect(football.setupState().history).toBeNull()
+    for (const key of ['fa-cup', 'league-cup']) {
+      const cup = (db.prepare(`SELECT id FROM football_competition WHERE key=?`).get(key) as { id: number }).id
+      const cupSeason = db.prepare(`INSERT INTO football_season (competition_id,key,label) VALUES (?,'2023/24','2023/24')`).run(cup).lastInsertRowid
+      db.prepare(`INSERT INTO football_match (title,season_id,home_team_id,away_team_id,match_date,status) VALUES ('cup',?,1,2,'2024-01-06','finished')`).run(cupSeason)
+    }
     expect(football.setupState().history).toBe('2026-09-28T09:00:00.000Z')
 
     const bundesliga = (db.prepare(`SELECT id FROM football_competition WHERE key='bundesliga'`).get() as { id: number }).id

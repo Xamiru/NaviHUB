@@ -119,12 +119,19 @@ function normalizeHeader(value: string): string {
   return stripWiki(value).toLocaleLowerCase('en').replace(/[^a-z0-9-]+/g, ' ').trim()
 }
 
-function seasonIdentity(value: string): { key: string; label: string } | null {
+function seasonIdentity(value: string, fromFinalYear = false): { key: string; label: string } | null {
   const clean = stripWiki(value).replace(/[–—−]/g, '-').trim()
   const span = clean.match(/\b(18|19|20)(\d{2})\s*[-/]\s*(?:(18|19|20))?(\d{2})\b/)
   if (span) return { key: `${span[1]}${span[2]}/${span[4]}`, label: `${span[1]}${span[2]}/${span[4]}` }
   const year = clean.match(/\b((?:18|19|20)\d{2})\b/)
-  return year ? { key: year[1], label: year[1] } : null
+  if (!year) return null
+  if (fromFinalYear) {
+    // A final played in 1961 closes the 1960/61 season.
+    const end = Number(year[1])
+    const key = `${end - 1}/${String(end).slice(-2)}`
+    return { key, label: key }
+  }
+  return { key: year[1], label: year[1] }
 }
 
 function linkedLabels(raw: string): string[] {
@@ -178,19 +185,20 @@ function matchingColumn(headers: string[], candidates: string[]): number {
 export function parseWikimediaHonours(
   wikitext: string,
   winnerHeaders: string[],
-  runnerUpHeaders: string[]
+  runnerUpHeaders: string[],
+  options: { seasonHeaders?: string[]; seasonFromFinalYear?: boolean } = {}
 ): WikimediaHonourRow[] {
   const found = new Map<string, WikimediaHonourRow>()
   const tables = wikitext.match(/\{\|[^]*?\n\|\}/g) ?? []
   for (const table of tables) {
     if (!/wikitable/i.test(table.slice(0, 200))) continue
     const { headers, rows } = tableRows(table)
-    const seasonCol = matchingColumn(headers, ['season', 'year', 'edition'])
+    const seasonCol = matchingColumn(headers, options.seasonHeaders ?? ['season', 'year', 'edition'])
     const winnerCol = matchingColumn(headers, winnerHeaders.map(normalizeHeader))
     const runnerCol = matchingColumn(headers, runnerUpHeaders.map(normalizeHeader))
     if (seasonCol < 0 || winnerCol < 0) continue
     for (const row of rows) {
-      const season = seasonIdentity(row[seasonCol] ?? '')
+      const season = seasonIdentity(row[seasonCol] ?? '', options.seasonFromFinalYear)
       if (noWinner(row[winnerCol] ?? '')) continue
       const winners = linkedLabels(row[winnerCol] ?? '')
       if (!season || !winners.length) continue
@@ -244,7 +252,10 @@ export async function fetchWikimediaSnapshot(
   const revision = page?.revisions?.[0]
   const wikitext = String(revision?.slots?.main?.content ?? '')
   if (!wikitext) throw new Error(`Wikimedia supplied no source text for ${entry.page}`)
-  const honours = parseWikimediaHonours(wikitext, entry.winnerHeaders, entry.runnerUpHeaders)
+  const honours = parseWikimediaHonours(wikitext, entry.winnerHeaders, entry.runnerUpHeaders, {
+    seasonHeaders: entry.seasonHeaders,
+    seasonFromFinalYear: entry.seasonFromFinalYear
+  })
   return {
     page: entry.page,
     sourceUrl: `https://en.wikipedia.org/wiki/${encodeURIComponent(entry.page.replace(/ /g, '_'))}`,

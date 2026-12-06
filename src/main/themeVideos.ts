@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events'
-import { existsSync, unlinkSync } from 'fs'
+import { existsSync, statSync, unlinkSync } from 'fs'
 import { mkdir, open, readdir, stat, unlink } from 'fs/promises'
 import { dirname, join } from 'path'
 import { runWithActivitySignal } from './activityContext'
@@ -33,6 +33,21 @@ function withPresence(video: ThemeVideo): ThemeVideo {
   return video.filePath && !existsSync(absoluteMediaPath(video.filePath))
     ? { ...video, filePath: null }
     : video
+}
+
+// The downloaded videos still on disk and their size, for the Songs page header.
+export function savedSummary(): { savedVideos: number; savedVideoBytes: number } {
+  let savedVideos = 0
+  let savedVideoBytes = 0
+  for (const rel of repo.savedFiles()) {
+    try {
+      savedVideoBytes += statSync(absoluteMediaPath(rel)).size
+      savedVideos += 1
+    } catch {
+      // Missing (deleted outside the app or an unplugged drive): not counted.
+    }
+  }
+  return { savedVideos, savedVideoBytes }
 }
 
 export function list(themeId: number): ThemeVideo[] {

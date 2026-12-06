@@ -41,7 +41,10 @@ vi.mock('@/lib/api', () => ({
       testPopup: vi.fn(async () => {}),
       health: vi.fn(),
       importEmu: vi.fn(),
-      openGameFolder: vi.fn(async () => {})
+      openGameFolder: vi.fn(async () => {}),
+      createGroups: vi.fn(async () => [1]),
+      renameGroup: vi.fn(async () => {}),
+      deleteGroup: vi.fn(async () => {})
     },
     app: { openExternal: vi.fn(async () => {}) }
   }
@@ -98,7 +101,8 @@ describe('achievement row actions', () => {
             unlockedAt: null,
             unlockSource: null,
             nameStatus: 'ok',
-            progress: null
+            progress: null,
+            groupId: null
           }}
         />
       </ul>
@@ -127,6 +131,7 @@ function row(over: Partial<AchievementRow>): AchievementRow {
     unlockSource: null,
     nameStatus: 'ok',
     progress: null,
+    groupId: null,
     ...over
   }
 }
@@ -329,7 +334,9 @@ describe('achievements tab', () => {
         row({ id: 1, name: 'Pizza Chef', unlockedAt: '2026-10-01 10:00:00', unlockSource: 'emu' }),
         row({ id: 2, name: 'Keep Lou Safe', description: 'Protect Lou.' }),
         row({ id: 3, name: 'Secret', hidden: true, description: null })
-      ]
+      ],
+      groups: [],
+      groupSuggestions: []
     }
   }
   const media = { id: 1, title: 'Yakuza 6' } as MediaDetail
@@ -404,7 +411,9 @@ describe('tracking check', () => {
     eligible: true,
     tracking: { provider: 'steam', providerGameId: '2161700', schemaFetchedAt: '2026-12-02 12:00:00', schemaSource: 'public-api' },
     summary: { unlocked: 0, total: 2, points: null },
-    achievements: [row({ id: 1, name: 'First' }), row({ id: 2, name: 'Second' })]
+    achievements: [row({ id: 1, name: 'First' }), row({ id: 2, name: 'Second' })],
+    groups: [],
+    groupSuggestions: []
   }
   beforeEach(() => {
     vi.mocked(api.achievements.health).mockResolvedValue(health({}))
@@ -500,6 +509,160 @@ describe('tracking check', () => {
     expect(await screen.findByText(/Found app id 2161700/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Track with Steam' }))
     expect(screen.getByRole('textbox', { name: 'Or enter a Steam app id' })).toHaveValue('2161700')
+  })
+})
+
+describe('DLC sections', () => {
+  const media = { id: 5, title: 'The Witcher 3' } as MediaDetail
+  const base = [
+    row({ id: 1, apiName: 'SHRIEKER', name: 'Shrieker', unlockedAt: '2026-10-01 10:00:00', unlockSource: 'emu' }),
+    row({ id: 2, apiName: 'WOODLAND_SPIRIT', name: 'Woodland Spirit' })
+  ]
+  const ep1 = [
+    row({ id: 3, apiName: 'EP1_1', name: "I'm Not Kissing That" }),
+    row({ id: 4, apiName: 'EP1_2', name: 'Let the Good Times Roll!' })
+  ]
+  const tracked = (over: Partial<AchievementListPayload>): AchievementListPayload => ({
+    eligible: true,
+    tracking: { provider: 'steam', providerGameId: '292030', schemaFetchedAt: '2026-12-03 10:00:00', schemaSource: 'public-api' },
+    summary: { unlocked: 1, total: 4, points: null },
+    achievements: [...base, ...ep1],
+    groups: [],
+    groupSuggestions: [],
+    ...over
+  })
+  beforeEach(() => {
+    localStorage.clear()
+    vi.mocked(api.achievements.health).mockResolvedValue(health({}))
+  })
+
+  it('offers the suggested run for naming and creates the section', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(
+      tracked({
+        groupSuggestions: [{ key: 'EP1', achievementIds: [3, 4], sample: ["I'm Not Kissing That", 'Let the Good Times Roll!'] }]
+      })
+    )
+    const { container } = renderRouted(<AchievementsSection m={media} />)
+    const card = await screen.findByRole('region', { name: 'These look like DLC achievements' })
+    await user.type(within(card).getByRole('textbox', { name: /2 achievements starting with EP1_/ }), 'Hearts of Stone')
+    await user.click(within(card).getByRole('button', { name: 'Create section' }))
+    expect(api.achievements.createGroups).toHaveBeenCalledWith(5, [
+      { name: 'Hearts of Stone', achievementIds: [3, 4] }
+    ])
+    await expectNoAxeViolations(container)
+  })
+
+  it('remembers Not DLC for the same suggestion', async () => {
+    const user = userEvent.setup()
+    const payload = tracked({ groupSuggestions: [{ key: 'EP1', achievementIds: [3, 4], sample: ['x'] }] })
+    vi.mocked(api.achievements.list).mockResolvedValue(payload)
+    const { unmount } = renderRouted(<AchievementsSection m={media} />)
+    await user.click(await screen.findByRole('button', { name: 'Not DLC' }))
+    expect(screen.queryByRole('region', { name: 'These look like DLC achievements' })).not.toBeInTheDocument()
+    unmount()
+    renderRouted(<AchievementsSection m={media} />)
+    await screen.findByText('Shrieker')
+    expect(screen.queryByRole('region', { name: 'These look like DLC achievements' })).not.toBeInTheDocument()
+  })
+
+  it('shows the base game and each DLC as sections with their own progress, and ungroups after confirming', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(
+      tracked({
+        achievements: [...base, ...ep1.map((a) => ({ ...a, groupId: 7 }))],
+        groups: [{ id: 7, name: 'Hearts of Stone', total: 2, unlocked: 0 }]
+      })
+    )
+    renderRouted(
+      <>
+        <AchievementsSection m={media} />
+        <ConfirmHost />
+      </>
+    )
+    const dlc = await screen.findByRole('region', { name: 'Hearts of Stone' })
+    expect(within(dlc).getByText("I'm Not Kissing That")).toBeInTheDocument()
+    expect(within(dlc).getByText('0 / 2')).toBeInTheDocument()
+    const baseSection = screen.getByRole('region', { name: 'Base game' })
+    expect(within(baseSection).getByText('1 / 2')).toBeInTheDocument()
+    expect(within(baseSection).queryByText("I'm Not Kissing That")).not.toBeInTheDocument()
+
+    await user.click(within(dlc).getByRole('button', { name: 'Ungroup Hearts of Stone' }))
+    expect(api.achievements.deleteGroup).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole('button', { name: 'Ungroup' }))
+    expect(api.achievements.deleteGroup).toHaveBeenCalledWith(7)
+  })
+
+  it('starts each pick empty, so ticks made to group are never marked earned', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(tracked({}))
+    renderRouted(<AchievementsSection m={media} />)
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Group as DLC…' }))
+    await user.click(screen.getByRole('checkbox', { name: "Select I'm Not Kissing That" }))
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Mark several earned' }))
+    const picker = screen.getByRole('region', { name: 'Mark several earned' })
+    expect(within(picker).getByText('0 selected.')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: "Select I'm Not Kissing That" })).not.toBeChecked()
+  })
+
+  it('does not offer the suggestion again after the last section is ungrouped', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(
+      tracked({
+        achievements: [...base, ...ep1.map((a) => ({ ...a, groupId: 7 }))],
+        groups: [{ id: 7, name: 'Hearts of Stone', total: 2, unlocked: 0 }]
+      })
+    )
+    const view = renderRouted(
+      <>
+        <AchievementsSection m={media} />
+        <ConfirmHost />
+      </>
+    )
+    await user.click(await screen.findByRole('button', { name: 'Ungroup Hearts of Stone' }))
+    await user.click(await screen.findByRole('button', { name: 'Ungroup' }))
+    expect(api.achievements.deleteGroup).toHaveBeenCalledWith(7)
+    view.unmount()
+    vi.mocked(api.achievements.list).mockResolvedValue(
+      tracked({ groupSuggestions: [{ key: 'EP1', achievementIds: [3, 4], sample: ['x'] }] })
+    )
+    renderRouted(<AchievementsSection m={media} />)
+    await screen.findByText('Shrieker')
+    expect(screen.queryByRole('region', { name: 'These look like DLC achievements' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the section named while it is being renamed', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(
+      tracked({
+        achievements: [...base, ...ep1.map((a) => ({ ...a, groupId: 7 }))],
+        groups: [{ id: 7, name: 'Hearts of Stone', total: 2, unlocked: 0 }]
+      })
+    )
+    renderRouted(<AchievementsSection m={media} />)
+    await user.click(await screen.findByRole('button', { name: 'Rename Hearts of Stone' }))
+    expect(screen.getByRole('region', { name: 'Hearts of Stone' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Rename Hearts of Stone' })).toHaveFocus()
+  })
+
+  it('groups a hand-picked selection under a typed name', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.achievements.list).mockResolvedValue(tracked({}))
+    renderRouted(<AchievementsSection m={media} />)
+    await user.click(await screen.findByRole('button', { name: 'More' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Group as DLC…' }))
+    const picker = screen.getByRole('region', { name: 'Group as DLC' })
+    await user.click(screen.getByRole('checkbox', { name: "Select I'm Not Kissing That" }))
+    // Earned achievements can be grouped too.
+    expect(screen.getByRole('checkbox', { name: 'Select Shrieker' })).toBeEnabled()
+    await user.type(within(picker).getByRole('textbox', { name: 'DLC name' }), 'Hearts of Stone')
+    await user.click(within(picker).getByRole('button', { name: 'Group 1' }))
+    expect(api.achievements.createGroups).toHaveBeenCalledWith(5, [
+      { name: 'Hearts of Stone', achievementIds: [3] }
+    ])
   })
 })
 

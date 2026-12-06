@@ -490,6 +490,8 @@ export interface ThemeSongEntry {
   audioUrl: string | null
   audioPath: string | null
   favorite: boolean
+  // A video of this song is downloaded (theme_video.file_path).
+  videoSaved: boolean
   mediaId: number
   animeTitle: string
   coverPath: string | null
@@ -509,6 +511,9 @@ export interface ThemeSongFilter {
   playableOnly?: boolean | null
   // Songs this person performed (the artist page's career chronology).
   artistId?: number | null
+  // Songs with a downloaded video. Ignores playableOnly: a saved video is
+  // worth listing even when the song has no audio.
+  videoSavedOnly?: boolean | null
 }
 
 // Unfiltered library totals for the Songs page header ("N of M").
@@ -516,6 +521,9 @@ export interface ThemeSongCounts {
   total: number
   playable: number
   favorites: number
+  // Downloaded videos whose file is on disk, and their size on disk.
+  savedVideos: number
+  savedVideoBytes: number
 }
 
 // A related title on the detail page: another season, or the manga/novel a title
@@ -1883,6 +1891,8 @@ export interface AchievementRow {
   nameStatus: AchievementNameStatus
   // The emulator's counter for a locked achievement ("820 / 2000").
   progress: { current: number; max: number } | null
+  // The DLC section (achievement_group) it was put in; null = base game.
+  groupId: number | null
 }
 
 // Where a tracked set's list last came from (achievement_game.schema_source, a
@@ -1911,6 +1921,28 @@ export interface AchievementListPayload {
   tracking: AchievementTracking | null
   summary: AchievementSummary
   achievements: AchievementRow[]
+  // DLC sections the user named, in display order, with their own counts.
+  groups: AchievementGroup[]
+  // Likely DLC runs at the end of the provider's list, offered for naming.
+  // Empty once the user has grouped anything.
+  groupSuggestions: AchievementGroupSuggestion[]
+}
+
+// A named DLC section of a set ("Hearts of Stone"). Steam's list has no DLC
+// field, so the name is always the user's.
+export interface AchievementGroup {
+  id: number
+  name: string
+  total: number
+  unlocked: number
+}
+
+// A run at the end of the provider's list whose api names share a prefix
+// nothing earlier uses (The Witcher 3's EP1_*, then EP2_*).
+export interface AchievementGroupSuggestion {
+  key: string // the shared prefix, "EP1"
+  achievementIds: number[]
+  sample: string[] // the first few display names, to recognise the DLC by
 }
 
 // A title's Steam appid guess for the setup dialog. `exact` marks the appid
@@ -5745,6 +5777,8 @@ export type FootballCompetitionKey =
   | 'la-liga'
   | 'serie-a'
   | 'bundesliga'
+  | 'fa-cup'
+  | 'league-cup'
   | 'champions-league'
   | 'europa-league'
   | 'conference-league'
@@ -5770,6 +5804,7 @@ export type FootballSource =
   | 'statsbomb'
   | 'wyscout'
   | 'transfermarkt'
+  | 'schochastics'
 export type FootballExternalProvider = 'fotmob' | 'website'
 
 export interface FootballCompetition {
@@ -5886,6 +5921,8 @@ export interface FootballMatchSummary {
   competitionKey: FootballCompetitionKey
   competitionName: string
   seasonLabel: string
+  /** The season's frozen key ("2003/04"); every competition of one season shares it. */
+  seasonKey: string
   stageId: number | null
   stageName: string | null
   home: FootballTeamSummary
@@ -5933,12 +5970,18 @@ export interface FootballMatchEvent {
   scoreHome: number | null
   scoreAway: number | null
   sortOrder: number
+  /** The overlay that wrote the row ('schochastics'); null for every other writer. */
+  source: string | null
+  /** Shown when `person` is null: a short name the source could not match ("Neville G."). */
+  personName: string | null
+  relatedPersonName: string | null
 }
 
 export interface FootballStanding {
   team: FootballTeamSummary
   seasonId?: number
   seasonLabel?: string
+  seasonKey?: string
   competitionKey?: FootballCompetitionKey
   competitionName?: string
   rank: number | null
@@ -6125,6 +6168,58 @@ export interface FootballMatchDetail extends FootballMatchSummary {
   media: FootballMedia[]
   externalLinks: FootballExternalLink[]
   sources: FootballSourceRef[]
+  /** League table from results dated before this match; null outside league competitions. */
+  tableBefore: FootballTableBefore | null
+}
+
+export interface FootballTableBeforeRow {
+  team: FootballTeamSummary
+  position: number
+  played: number
+  won: number
+  drawn: number
+  lost: number
+  goalsFor: number
+  goalsAgainst: number
+  goalDifference: number
+  points: number
+  /** Last five results before this match, oldest first. */
+  form: Array<'W' | 'D' | 'L'>
+}
+
+export interface FootballTableBefore {
+  rows: FootballTableBeforeRow[]
+  /** Finished, scored matches dated before this one that the table counts. */
+  matchesCounted: number
+  pointsForWin: number
+}
+
+/** One club's matches in one season, across every competition, oldest first. */
+export interface FootballClubSeason {
+  team: FootballTeamSummary
+  seasonKey: string
+  matches: FootballMatchSummary[]
+  /** Finished or awarded matches: the ones that count toward watch progress. */
+  playedCount: number
+  watchedCount: number
+  /** The first played match not yet watched; fixtures and cancelled games are skipped. */
+  nextUnwatchedId: number | null
+  /** Matches with full-match footage attached. */
+  fullMatchIds: number[]
+  /** Every season key the club has matches in, oldest first. */
+  seasons: string[]
+  /** Competitions with matches this season. */
+  competitionKeys: FootballCompetitionKey[]
+}
+
+/** Where a followed club's season watch-through stands. */
+export interface FootballContinueWatching {
+  team: FootballTeamSummary
+  seasonKey: string
+  watched: number
+  /** Played matches of the season. */
+  total: number
+  next: FootballMatchSummary
 }
 
 export interface FootballTopScorer {
@@ -6210,6 +6305,7 @@ export interface FootballOverview {
   competitions: FootballCompetition[]
   currentMatches: FootballMatchSummary[]
   recentJournal: FootballMatchSummary[]
+  continueWatching: FootballContinueWatching[]
   recentMedia: FootballMedia[]
   onThisDay: FootballOnThisDay | null
   journal: FootballJournalStats
@@ -6279,7 +6375,7 @@ export interface FootballQuota {
 }
 
 /** The three steps of Football setup, in the order they run. */
-export type FootballSetupStep = 'history' | 'detail' | 'pictures'
+export type FootballSetupStep = 'history' | 'detail' | 'events' | 'pictures'
 
 export type FootballSyncKind =
   | 'setup'

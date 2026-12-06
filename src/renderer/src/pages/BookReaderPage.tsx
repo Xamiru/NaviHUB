@@ -22,6 +22,7 @@ import type { EpubTocEntry, MangaChapter } from '@shared/types'
 // Same family name, so BOOK_SERIF_STACK is unchanged.
 import './BookReaderFonts.css'
 import { BOOK_READER_SHORTCUTS } from '../lib/shortcuts'
+import { useFullscreen } from '../lib/useFullscreen'
 
 // Immersive EPUB (light novel) reader — the book sibling of MangaReaderPage,
 // routed chrome-free from App.tsx. "Pages" are the book's spine documents,
@@ -248,6 +249,7 @@ export default function BookReaderPage() {
   const [tocOpen, setTocOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const { fullscreen, toggleFullscreen } = useFullscreen()
 
   const onBlockText = useCallback((text: string) => {
     setBlockText(text)
@@ -368,9 +370,15 @@ export default function BookReaderPage() {
         case '?':
           setHelpOpen((v) => !v)
           break
+        case 'F':
+          toggleFullscreen()
+          break
         case 'Escape':
         case 'Backspace':
           if (helpOpen) setHelpOpen(false)
+          // Fullscreen goes before the panels and checks the real state, so one
+          // press never both leaves fullscreen and leaves the reader.
+          else if (e.key === 'Escape' && document.fullscreenElement) void document.exitFullscreen()
           else if (tocOpen) setTocOpen(false)
           else if (settingsOpen) setSettingsOpen(false)
           else if (showEnd) setShowEnd(false)
@@ -381,7 +389,7 @@ export default function BookReaderPage() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [vertical, fontSize, nextSection, prevSection, scrollForward, gotoSection, sectionCount, tocOpen, settingsOpen, helpOpen, showEnd, panelOpen, setPref, exitToDetail, openQuote, selectedText])
+  }, [vertical, fontSize, nextSection, prevSection, scrollForward, gotoSection, sectionCount, tocOpen, settingsOpen, helpOpen, showEnd, panelOpen, setPref, exitToDetail, openQuote, selectedText, toggleFullscreen])
 
   if (!doc || !library) return <div className="h-screen bg-base-900 p-6 text-gray-500">Loading…</div>
 
@@ -573,6 +581,12 @@ export default function BookReaderPage() {
               label="Quote"
               title="Save a quote (Q) — select text first to keep it"
               onClick={() => void openQuote(selectedText())}
+            />
+            <BarButton
+              label="Full"
+              active={fullscreen}
+              title={fullscreen ? 'Exit fullscreen (Shift+F, Esc)' : 'Fullscreen (Shift+F)'}
+              onClick={toggleFullscreen}
             />
             <BarButton label="?" title="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)} />
           </div>

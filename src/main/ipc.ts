@@ -521,6 +521,13 @@ export function registerIpc(): void {
   ipcMain.handle('achievements:openGameFolder', (_e, mediaId) =>
     achievementHealth.openGameFolder(mediaId)
   )
+  ipcMain.handle('achievements:createGroups', (_e, mediaId, groups) =>
+    achievementRepo.createGroups(mediaId, groups)
+  )
+  ipcMain.handle('achievements:renameGroup', (_e, groupId, name) =>
+    achievementRepo.renameGroup(groupId, name)
+  )
+  ipcMain.handle('achievements:deleteGroup', (_e, groupId) => achievementRepo.deleteGroup(groupId))
   ipcMain.handle('achievements:goldbergState', (_e, mediaId) =>
     goldbergInstall.goldbergState(mediaId)
   )
@@ -1063,7 +1070,7 @@ export function registerIpc(): void {
     withActivity('Fetching theme songs', () => themes.importThemes(mediaId))
   )
   ipcMain.handle('themes:list', (_e, filter) => themeRepo.list(filter))
-  ipcMain.handle('themes:counts', () => themeRepo.counts())
+  ipcMain.handle('themes:counts', () => ({ ...themeRepo.counts(), ...themeVideos.savedSummary() }))
   ipcMain.handle('themes:favorite', (_e, themeId) => themeRepo.favorite(themeId))
   ipcMain.handle('themes:setFavorite', (_e, themeId, favorite) =>
     themeRepo.setFavorite(themeId, favorite)
@@ -1507,6 +1514,7 @@ export function registerIpc(): void {
   ipcMain.handle('football:person', (_e, id) => footballRepo.getPerson(id))
   ipcMain.handle('football:matches', (_e, filter) => footballRepo.listMatches(filter ?? {}))
   ipcMain.handle('football:match', (_e, id) => footballRepo.getMatch(id))
+  ipcMain.handle('football:clubSeason', (_e, teamId, seasonKey) => footballRepo.clubSeason(teamId, seasonKey))
   ipcMain.handle('football:current', (_e, key, from, to) =>
     footballRepo.currentSnapshot(key, from, to)
   )
@@ -1517,6 +1525,7 @@ export function registerIpc(): void {
   ipcMain.handle('football:saveJournal', (_e, matchId, input) =>
     footballRepo.saveJournal(matchId, input)
   )
+  ipcMain.handle('football:updateJournal', (_e, matchId, patch) => footballRepo.updateJournal(matchId, patch))
   ipcMain.handle('football:media', (_e, filter) => footballRepo.listMedia(filter ?? {}))
   ipcMain.handle('football:mediaFor', (_e, kind, entityId) =>
     footballRepo.mediaForEntity(kind, entityId)

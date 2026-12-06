@@ -24,8 +24,9 @@ describe('keyboard interaction accessibility contracts', () => {
 
   it('keeps reader chrome visible while its controls have focus', () => {
     const text = source('src/renderer/src/pages/MangaReaderPage.tsx')
-    expect(text).toContain('barHasFocus()')
-    expect(text).toContain('focus-within:opacity-100')
+    expect(text).toContain("active.matches(':focus-visible')")
+    expect(text).toContain('barsPinned()')
+    expect(text).toContain('has-[:focus-visible]:opacity-100')
     expect(text).toContain("if (e.key === 'Tab') pokeBar()")
   })
 })

@@ -259,7 +259,8 @@ function ThemeVideoPlayer({
     try {
       await saving
       streamed.current.delete(v.id)
-      await qc.invalidateQueries({ queryKey: qk.themes.videos(themeId) })
+      // The whole group: the Songs page's saved marks and header count change too.
+      await qc.invalidateQueries({ queryKey: qk.themes.all })
       if (!alive.current) return
       setNote('Downloaded.')
       // A playing stream carries on; otherwise the copy is ready to play. Read
@@ -290,8 +291,7 @@ function ThemeVideoPlayer({
     setSource(null)
     try {
       await api.themes.removeSavedVideo(v.id)
-      await qc.invalidateQueries({ queryKey: qk.themes.videos(themeId) })
-      await qc.invalidateQueries({ queryKey: qk.themes.videoJob(v.id) })
+      await qc.invalidateQueries({ queryKey: qk.themes.all })
       if (alive.current) setProblem(null)
     } catch (e) {
       if (alive.current) {

@@ -8,6 +8,7 @@ import type {
   FootballCompetition,
   FootballMatchEvent,
   FootballMatchSummary,
+  FootballContinueWatching,
   FootballSetupState,
   FootballSetupStep,
   FootballSyncStatus
@@ -20,6 +21,8 @@ import {
   FootballSectionTitle,
   FootballStars,
   FootballTeamMark,
+  footballClubMatchPath,
+  footballClubSeasonPath,
   footballCompetitionStyle
 } from '../components/football/FootballCommon'
 
@@ -69,6 +72,30 @@ function CompetitionCard({ competition }: { competition: FootballCompetition }) 
         </span>
       </span>
     </Link>
+  )
+}
+
+/** Where a followed club's season stands, and its next unwatched match. */
+function ContinueCard({ item }: { item: FootballContinueWatching }) {
+  const percent = item.total ? Math.round((item.watched / item.total) * 100) : 0
+  const opponent = item.next.home.id === item.team.id ? item.next.away : item.next.home
+  return (
+    <div className="card p-4">
+      <div className="flex items-center gap-3">
+        <FootballTeamMark team={item.team} size="sm" />
+        <div className="min-w-0 flex-1">
+          <Link to={footballClubSeasonPath(item.team.id, item.seasonKey)} className="block truncate font-semibold text-ink hover:text-signal-link">{item.team.name} {item.seasonKey}</Link>
+          <p className="text-xs text-ink-muted">{item.watched} of {item.total} watched</p>
+        </div>
+      </div>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-raised" aria-hidden="true">
+        <div className="h-full rounded-full bg-signal-affirmative" style={{ width: `${percent}%` }} />
+      </div>
+      <Link to={footballClubMatchPath(item.next.id, item.team.id)} className="btn-primary mt-3 flex w-full items-center justify-center gap-2">
+        Continue: {item.next.home.id === item.team.id ? 'vs' : 'at'} {opponent.name}
+      </Link>
+      <p className="mt-1.5 text-center text-xs text-ink-muted">{item.next.matchDate} / {item.next.competitionName}</p>
+    </div>
   )
 }
 
@@ -184,6 +211,12 @@ export default function FootballHomePage() {
 
         <div className="mt-10 grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_380px]">
           <section>
+            {data.continueWatching.length > 0 && (
+              <div className="mb-8">
+                <FootballSectionTitle title="Continue watching" />
+                <div className="grid gap-3 md:grid-cols-2">{data.continueWatching.map((item) => <ContinueCard key={item.team.id} item={item} />)}</div>
+              </div>
+            )}
             <FootballSectionTitle title="Recently logged" detail={<Link to="/football/media" className="text-signal-link hover:underline">Open my archive</Link>} />
             {data.recentJournal.length ? (
               <div className="grid gap-3 md:grid-cols-3">{data.recentJournal.slice(0, 3).map((match) => <LoggedCard key={match.id} match={match} />)}</div>
@@ -225,10 +258,11 @@ export default function FootballHomePage() {
 const SETUP_LABELS: Record<FootballSetupStep, string> = {
   history: 'Match history',
   detail: 'Match detail',
+  events: 'Scorers, cards and substitutions',
   pictures: 'Pictures and facts'
 }
 
-/** Setup progress until all three steps have finished once. */
+/** Setup progress until every step have finished once. */
 function SetupStrip({ setup, status, installed }: { setup: FootballSetupState; status: FootballSyncStatus | undefined; installed: boolean }) {
   const steps = Object.keys(SETUP_LABELS) as FootballSetupStep[]
   const done = steps.filter((step) => setup[step]).length

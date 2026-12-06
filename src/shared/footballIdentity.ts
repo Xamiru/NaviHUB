@@ -17,6 +17,8 @@ export const FOOTBALL_COMPETITION_IDENTITY: Record<FootballCompetitionKey, Footb
   'la-liga': { code: 'LL', rgb: '249 115 22', ink: '#ffffff' },
   'serie-a': { code: 'SA', rgb: '14 165 233', ink: '#ffffff' },
   bundesliga: { code: 'BL', rgb: '239 68 68', ink: '#ffffff' },
+  'fa-cup': { code: 'FAC', rgb: '37 99 235', ink: '#ffffff' },
+  'league-cup': { code: 'EFL', rgb: '20 184 166', ink: '#111827' },
   'champions-league': { code: 'UCL', rgb: '226 232 240', ink: '#111827' },
   'europa-league': { code: 'UEL', rgb: '245 158 11', ink: '#111827' },
   'conference-league': { code: 'UECL', rgb: '34 197 94', ink: '#ffffff' },

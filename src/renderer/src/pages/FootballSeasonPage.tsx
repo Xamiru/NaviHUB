@@ -24,6 +24,7 @@ import {
   FootballTeamMark,
   FootballZoneBadge,
   FootballZoneLegend,
+  footballClubSeasonPath,
   footballCompetitionStyle
 } from '../components/football/FootballCommon'
 import FootballBracket from '../components/football/FootballBracket'
@@ -145,7 +146,7 @@ export default function FootballSeasonPage() {
                       {data.standings.map((row) => (
                         <tr key={row.team.id} className={`border-b border-line-subtle hover:bg-surface-raised/40 ${row.fate === 'relegated' && data.standings.find((other) => other.fate === 'relegated') === row ? 'border-t-2 border-t-line-strong' : ''}`}>
                           <td className="py-2 pl-2"><FootballZoneBadge position={row.rankOfficial ? row.rank : row.position} fate={row.fate} champion={champion?.id === row.team.id} /></td>
-                          <td className="py-2"><Link to={`/football/team/${row.team.id}`} className="flex items-center gap-2.5 font-medium text-ink hover:text-signal-link"><FootballTeamMark team={row.team} size="xs" /><span className="truncate">{row.team.name}</span></Link></td>
+                          <td className="py-2"><span className="flex items-center gap-2.5"><Link to={`/football/team/${row.team.id}`} aria-label={`${row.team.name} club page`}><FootballTeamMark team={row.team} size="xs" /></Link><Link to={footballClubSeasonPath(row.team.id, data.key)} className="truncate font-medium text-ink hover:text-signal-link" title={`${row.team.name}: every match this season`}>{row.team.name}</Link></span></td>
                           <td className="text-right tabular-nums text-ink-muted">{row.played}</td>
                           <td className="text-right tabular-nums text-ink-secondary">{row.won}</td>
                           <td className="text-right tabular-nums text-ink-secondary">{row.drawn}</td>

@@ -6,6 +6,7 @@ import type {
   FootballStanding,
   FootballTeamSummary
 } from './types'
+import { buildFootballLedger, type FootballLedgerRow } from './football'
 
 // Pure views derived from records the Football pages already load.
 
@@ -441,4 +442,58 @@ export function footballTitleRace(
     .slice(0, limit)
     .map((row) => ({ team: row.team, points: running.get(row.team.id)! }))
   return lines.length >= 2 && games >= 2 ? lines : []
+}
+
+export interface FootballTableBeforeInput {
+  id: number
+  matchDate: string
+  homeTeamId: number
+  awayTeamId: number
+  homeScore: number | null
+  awayScore: number | null
+}
+
+export interface FootballTableBeforeLine extends FootballLedgerRow {
+  position: number
+  form: FootballFormResult[]
+}
+
+/**
+ * The league table as it stood on the morning of `matchDate`: every scored match
+ * dated earlier counts, the day's own fixtures do not. Teams of the season that
+ * have not played yet sit at the foot with zeros. Ranked by points, goal
+ * difference, goals for; deductions are not known here.
+ */
+export function footballTableBefore(
+  matches: FootballTableBeforeInput[],
+  matchDate: string,
+  pointsForWin: number,
+  seasonTeamIds: number[]
+): { lines: FootballTableBeforeLine[]; matchesCounted: number } {
+  const counted = matches
+    .filter((match): match is FootballTableBeforeInput & { homeScore: number; awayScore: number } =>
+      match.matchDate < matchDate && match.homeScore != null && match.awayScore != null)
+    .sort((a, b) => a.matchDate.localeCompare(b.matchDate) || a.id - b.id)
+  const ledger = new Map(buildFootballLedger(counted, pointsForWin).map((row) => [row.teamId, row]))
+  for (const teamId of seasonTeamIds) {
+    if (!ledger.has(teamId)) {
+      ledger.set(teamId, { teamId, played: 0, won: 0, drawn: 0, lost: 0, goalsFor: 0, goalsAgainst: 0, goalDifference: 0, points: 0 })
+    }
+  }
+  const forms = new Map<number, FootballFormResult[]>()
+  for (const match of counted) {
+    const result = (own: number, other: number): FootballFormResult => own > other ? 'W' : own === other ? 'D' : 'L'
+    const push = (teamId: number, value: FootballFormResult): void => {
+      const list = forms.get(teamId) ?? []
+      list.push(value)
+      if (list.length > 5) list.shift()
+      forms.set(teamId, list)
+    }
+    push(match.homeTeamId, result(match.homeScore, match.awayScore))
+    push(match.awayTeamId, result(match.awayScore, match.homeScore))
+  }
+  const lines = [...ledger.values()]
+    .sort((a, b) => b.points - a.points || b.goalDifference - a.goalDifference || b.goalsFor - a.goalsFor || a.teamId - b.teamId)
+    .map((row, index) => ({ ...row, position: index + 1, form: forms.get(row.teamId) ?? [] }))
+  return { lines, matchesCounted: counted.length }
 }

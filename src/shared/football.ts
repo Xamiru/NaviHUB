@@ -33,6 +33,10 @@ export interface FootballWikimediaManifestEntry {
   runnerUpHeaders: string[]
   firstSeasonKey: string
   minimumHonours: number
+  /** Column naming the edition when it is not "Season" or "Year" (the EFL Cup list says "Final"). */
+  seasonHeaders?: string[]
+  /** The page lists the calendar year of the final: 1961 is the 1960/61 season. */
+  seasonFromFinalYear?: boolean
 }
 
 // Frozen values persist in source refs, saved filters, quiz settings and routes.
@@ -76,6 +80,26 @@ export const FOOTBALL_COMPETITIONS: readonly FootballCompetitionConfig[] = [
     format: 'league',
     startYear: 1963,
     lineageNote: null
+  },
+  {
+    key: 'fa-cup',
+    name: 'FA Cup',
+    shortName: 'FA Cup',
+    country: 'England',
+    scope: 'domestic',
+    format: 'cup',
+    startYear: 1871,
+    lineageNote: 'Ties involving a club with a top-flight season; non-league-only ties are left out.'
+  },
+  {
+    key: 'league-cup',
+    name: 'EFL Cup',
+    shortName: 'League Cup',
+    country: 'England',
+    scope: 'domestic',
+    format: 'cup',
+    startYear: 1960,
+    lineageNote: 'The Football League Cup under every sponsor name.'
   },
   {
     key: 'champions-league',
@@ -149,7 +173,7 @@ export const FOOTBALL_ERAS: readonly FootballEraConfig[] = [
   { competitionKey: 'euros', name: 'European Championship finals', startSeason: '1960', endSeason: null, pointsWin: null, pointsDraw: null, rankRules: null, narrative: 'Finals tournaments only.' }
 ] as const
 
-// Exactly nine Wikimedia pages are allowed to contribute edition honours and
+// Exactly eleven Wikimedia pages are allowed to contribute edition honours and
 // narrative references. Keeping this manifest frozen prevents a category
 // crawl and makes source attribution inspectable.
 export const FOOTBALL_WIKIMEDIA_MANIFEST: readonly FootballWikimediaManifestEntry[] = [
@@ -157,6 +181,8 @@ export const FOOTBALL_WIKIMEDIA_MANIFEST: readonly FootballWikimediaManifestEntr
   { competitionKey: 'la-liga', page: 'List of Spanish football champions', winnerHeaders: ['champions', 'champion', 'winners', 'winner'], runnerUpHeaders: ['runners-up', 'runner-up'], firstSeasonKey: '1929', minimumHonours: 80 },
   { competitionKey: 'serie-a', page: 'List of Italian football champions', winnerHeaders: ['champions', 'champion', 'winners', 'winner'], runnerUpHeaders: ['runners-up', 'runner-up', 'second place'], firstSeasonKey: '1898', minimumHonours: 90 },
   { competitionKey: 'bundesliga', page: 'List of German football champions', winnerHeaders: ['champions', 'champion', 'winners', 'winner'], runnerUpHeaders: ['runners-up', 'runner-up'], firstSeasonKey: '1963/64', minimumHonours: 55 },
+  { competitionKey: 'fa-cup', page: 'List of FA Cup finals', winnerHeaders: ['winners', 'winner'], runnerUpHeaders: ['runners-up', 'runner-up'], firstSeasonKey: '1871/72', minimumHonours: 130 },
+  { competitionKey: 'league-cup', page: 'List of EFL Cup finals', winnerHeaders: ['winners', 'winner'], runnerUpHeaders: ['runners-up', 'runner-up'], firstSeasonKey: '1960/61', minimumHonours: 60, seasonHeaders: ['final'], seasonFromFinalYear: true },
   { competitionKey: 'champions-league', page: 'List of European Cup and UEFA Champions League finals', winnerHeaders: ['winners', 'winner'], runnerUpHeaders: ['runners-up', 'runner-up'], firstSeasonKey: '1955/56', minimumHonours: 60 },
   { competitionKey: 'europa-league', page: 'List of UEFA Cup and Europa League finals', winnerHeaders: ['winners', 'winner'], runnerUpHeaders: ['runners-up', 'runner-up'], firstSeasonKey: '1971/72', minimumHonours: 45 },
   { competitionKey: 'conference-league', page: 'UEFA Conference League', winnerHeaders: ['winners', 'winner'], runnerUpHeaders: ['runners-up', 'runner-up'], firstSeasonKey: '2021/22', minimumHonours: 3 },
@@ -265,6 +291,58 @@ export function formatFootballScore(match: {
   return `${base}${extra}${penalties}`
 }
 
+export interface FootballLedgerRow {
+  teamId: number
+  played: number
+  won: number
+  drawn: number
+  lost: number
+  goalsFor: number
+  goalsAgainst: number
+  goalDifference: number
+  points: number
+}
+
+export function buildFootballLedger(
+  matches: Array<{ homeTeamId: number; awayTeamId: number; homeScore: number; awayScore: number }>,
+  pointsForWin: number
+): FootballLedgerRow[] {
+  const rows = new Map<number, FootballLedgerRow>()
+  const rowFor = (teamId: number): FootballLedgerRow => {
+    const existing = rows.get(teamId)
+    if (existing) return existing
+    const created = { teamId, played: 0, won: 0, drawn: 0, lost: 0, goalsFor: 0, goalsAgainst: 0, goalDifference: 0, points: 0 }
+    rows.set(teamId, created)
+    return created
+  }
+  for (const match of matches) {
+    const home = rowFor(match.homeTeamId)
+    const away = rowFor(match.awayTeamId)
+    home.played++
+    away.played++
+    home.goalsFor += match.homeScore
+    home.goalsAgainst += match.awayScore
+    away.goalsFor += match.awayScore
+    away.goalsAgainst += match.homeScore
+    if (match.homeScore === match.awayScore) {
+      home.drawn++
+      away.drawn++
+      home.points++
+      away.points++
+    } else if (match.homeScore > match.awayScore) {
+      home.won++
+      away.lost++
+      home.points += pointsForWin
+    } else {
+      away.won++
+      home.lost++
+      away.points += pointsForWin
+    }
+  }
+  for (const row of rows.values()) row.goalDifference = row.goalsFor - row.goalsAgainst
+  return [...rows.values()]
+}
+
 /** Points for a win in a league season: two until each league adopted three. */
 export function footballPointsForWin(competitionKey: FootballCompetitionKey, seasonKey: string): number {
   const start = Number(seasonKey.match(/\d{4}/)?.[0] ?? 0)
@@ -273,4 +351,45 @@ export function footballPointsForWin(competitionKey: FootballCompetitionKey, sea
   if (competitionKey === 'serie-a') return start >= 1994 ? 3 : 2
   if (competitionKey === 'bundesliga') return start >= 1995 ? 3 : 2
   return 3
+}
+
+const FOOTAGE_DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+/** The default title of footage attached to a match: "Arsenal v Chelsea, 1 Mar 2024". */
+export function footballFootageTitle(match: { home: { name: string }; away: { name: string }; matchDate: string }): string {
+  const date = new Date(`${match.matchDate}T12:00:00Z`)
+  const day = Number.isNaN(date.getTime()) ? match.matchDate : FOOTAGE_DATE.format(date)
+  return `${match.home.name} v ${match.away.name}, ${day}`
+}
+
+const FOOTAGE_SOURCES: ReadonlyArray<{ host: string; label: string }> = [
+  { host: 'footballia.eu', label: 'Footballia' },
+  { host: 'footballia.net', label: 'Footballia' },
+  { host: 'premierleague.com', label: 'Premier League' },
+  { host: 'manutd.com', label: 'MUTV' },
+  { host: 'youtube.com', label: 'YouTube' },
+  { host: 'youtu.be', label: 'YouTube' },
+  { host: 'archive.org', label: 'Internet Archive' }
+]
+
+/** A readable name for the site a footage link opens: "Footballia", else the bare host. */
+export function footballFootageSource(url: string): string {
+  let host: string
+  try {
+    host = new URL(url).hostname.toLocaleLowerCase('en').replace(/^www\./, '')
+  } catch {
+    return 'link'
+  }
+  const known = FOOTAGE_SOURCES.find((source) => host === source.host || host.endsWith(`.${source.host}`))
+  return known?.label ?? host
+}
+
+/** A season key in a route segment: "2003/04" travels as "2003-04" (a slash would split the path). */
+export function footballSeasonRouteKey(seasonKey: string): string {
+  return seasonKey.replace('/', '-')
+}
+
+/** Reverses footballSeasonRouteKey: "2003-04" becomes "2003/04"; a single year stays as it is. */
+export function footballSeasonKeyFromRoute(segment: string): string {
+  return /^\d{4}-\d{2}$/.test(segment) ? segment.replace('-', '/') : segment
 }

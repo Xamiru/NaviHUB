@@ -41,6 +41,10 @@ const CANONICAL_SURVIVORS = new Set([
   // and sanitizeSql.cjs deletes it.
   'achievement',
   'achievement_game',
+  // DLC section names the user typed for a set: a label on the public list
+  // (Hearts of Stone), not what anyone earned.
+  'achievement_group',
+  'achievement_group_member',
   // Wikipedia-derived wrestling reference data. The wiki is canonical; only the
   // personal layer (ratings, favourites, local files, posters) is stripped, which
   // sanitizeSql.cjs does via UPDATEs on the parent rows.

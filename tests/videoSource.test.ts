@@ -268,6 +268,9 @@ describe('video source', () => {
     expect(src.url).toBe('navimg://football/2005/final.mp4')
     expect(src.backPath).toBe('/football/media')
     expect(src.offsetKey).toBe(`football:${id}`)
+    // Footage of one match returns to that match when the player closes.
+    db.prepare(`INSERT INTO football_media_link (media_id, entity_kind, entity_id) VALUES (?, 'match', 7)`).run(id)
+    expect((await video.source({ kind: 'football', mediaId: id })).backPath).toBe('/football/match/7')
   })
 
   it('opens clips and Football files externally through the same resolver as the player', async () => {

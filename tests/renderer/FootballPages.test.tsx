@@ -53,7 +53,7 @@ describe('Football pages', () => {
     })
     const game = (id: number, home: FootballTeamSummary, away: FootballTeamSummary, score: [number, number]): FootballMatchSummary => ({
       id, seasonId: 1, competitionId: 1, competitionKey: 'champions-league', competitionName: 'Champions League',
-      seasonLabel: '2020/21', stageId: null, stageName: 'SF', home, away, kickoffAt: null, matchDate: `2021-04-0${id}`,
+      seasonLabel: '2020/21', seasonKey: '2020/21', stageId: null, stageName: 'SF', home, away, kickoffAt: null, matchDate: `2021-04-0${id}`,
       round: null, status: 'finished', homeScore: score[0], awayScore: score[1], homeExtraTime: null, awayExtraTime: null,
       homePenalties: null, awayPenalties: null, favorite: false, watchedAt: null, rating: null,
       eventCoverage: 'not_supplied', conflicted: false
@@ -191,7 +191,7 @@ describe('Football pages', () => {
     const user = userEvent.setup()
     apiMock.football.syncOverview.mockResolvedValue({
       installed: true,
-      setup: { history: '2026-09-28T10:00:00.000Z', detail: null, pictures: null },
+      setup: { history: '2026-09-28T10:00:00.000Z', detail: null, events: null, pictures: null },
       status: { state: 'idle', kind: null, done: 0, total: 0, message: null, setupStep: null },
       quota: { remaining: 100, limit: 100, backlog: 0 },
       entitlements: [],
@@ -207,7 +207,7 @@ describe('Football pages', () => {
 
     expect(await screen.findByText('Match history')).toBeInTheDocument()
     expect(screen.getByText('Done 2026-09-28')).toBeInTheDocument()
-    expect(screen.getByText('2 of 3 steps left.', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('3 of 4 steps left.', { exact: false })).toBeInTheDocument()
     expect(screen.queryByText(/Resolution queue/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Continue setup' }))
     expect(apiMock.football.startSync).toHaveBeenCalledWith({ kind: 'setup' })

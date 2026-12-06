@@ -162,6 +162,7 @@ const FootballCompetitionPage = lazy(() => import('./pages/FootballCompetitionPa
 const FootballSeasonPage = lazy(() => import('./pages/FootballSeasonPage'))
 const FootballDirectoryPage = lazy(() => import('./pages/FootballDirectoryPage'))
 const FootballTeamPage = lazy(() => import('./pages/FootballTeamPage'))
+const FootballClubSeasonPage = lazy(() => import('./pages/FootballClubSeasonPage'))
 const FootballPersonPage = lazy(() => import('./pages/FootballPersonPage'))
 const FootballMatchPage = lazy(() => import('./pages/FootballMatchPage'))
 const FootballMediaPage = lazy(() => import('./pages/FootballMediaPage'))
@@ -233,15 +234,16 @@ export default function App() {
   const isReader =
     isPlayer ||
     /^\/(manga|books)\/\d+\/(read|book)\/|^\/read\/(manga|book)\//.test(location.pathname)
-  // The video player fullscreens the document so a shuffle binge stays
-  // fullscreen from one file to the next; leaving the player route leaves it.
-  const wasPlayer = useRef(false)
+  // The video player and the manga reader fullscreen the document, so a
+  // shuffle binge or a chapter jump stays fullscreen; leaving the immersive
+  // routes leaves it.
+  const wasReader = useRef(false)
   useEffect(() => {
-    if (wasPlayer.current && !isPlayer && document.fullscreenElement) {
+    if (wasReader.current && !isReader && document.fullscreenElement) {
       void document.exitFullscreen().catch(() => undefined)
     }
-    wasPlayer.current = isPlayer
-  }, [isPlayer])
+    wasReader.current = isReader
+  }, [isReader])
   // The reader branch has no <main>, so its tab is simply "Reader" or "Player".
   useTabTitle(mainRef, isPlayer ? 'Player' : isReader ? 'Reader' : sectionTitle(location.pathname))
 
@@ -663,6 +665,7 @@ export default function App() {
             <Route path="/football/season/:id" element={<FootballSeasonPage />} />
             <Route path="/football/teams" element={<FootballDirectoryPage kind="teams" />} />
             <Route path="/football/team/:id" element={<FootballTeamPage />} />
+            <Route path="/football/team/:id/season/:key" element={<FootballClubSeasonPage />} />
             <Route path="/football/people" element={<FootballDirectoryPage kind="people" />} />
             <Route path="/football/person/:id" element={<FootballPersonPage />} />
             <Route path="/football/match/:id" element={<FootballMatchPage />} />

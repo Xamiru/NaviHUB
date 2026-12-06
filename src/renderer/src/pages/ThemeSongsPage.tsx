@@ -21,6 +21,7 @@ import MediaFilterPanel, {
   type MediaFilters
 } from '../components/MediaFilterPanel'
 import { seasonLabel } from '@shared/season'
+import { formatBytes } from '@shared/torrents'
 import type { MediaListFilter, MediaSort, ThemeSongEntry, ThemeSongFilter } from '@shared/types'
 
 // The anime library heard rather than seen: every imported OP/ED, narrowed with
@@ -55,6 +56,7 @@ export default function ThemeSongsPage(): JSX.Element {
   const [favAnime, setFavAnime] = usePersistedState('favAnime', false)
   const [favSongs, setFavSongs] = usePersistedState('favSongs', false)
   const [songType, setSongType] = usePersistedState<'OP' | 'ED' | null>('songType', null)
+  const [savedVideos, setSavedVideos] = usePersistedState('savedVideos', false)
   const [filters, setFilters] = usePersistedState<MediaFilters>('filters', EMPTY_FILTERS)
   const [showFilters, setShowFilters] = usePersistedState('showFilters', false)
 
@@ -85,13 +87,15 @@ export default function ThemeSongsPage(): JSX.Element {
     media,
     search: debouncedSearch.trim() || null,
     songType,
-    favoriteOnly: favSongs || null
+    favoriteOnly: favSongs || null,
+    videoSavedOnly: savedVideos || null
   }
   const nFilters =
     activeCount(filters) +
     (favAnime ? 1 : 0) +
     (favSongs ? 1 : 0) +
     (songType ? 1 : 0) +
+    (savedVideos ? 1 : 0) +
     (selStatuses.length ? 1 : 0)
 
   const { data: songs = [], isLoading } = useQuery({
@@ -123,7 +127,11 @@ export default function ThemeSongsPage(): JSX.Element {
           counts
             ? `${counts.playable} playable theme${counts.playable === 1 ? '' : 's'}${
                 counts.total > counts.playable ? ` of ${counts.total}` : ''
-              } / ${counts.favorites} favorite${counts.favorites === 1 ? '' : 's'}`
+              } / ${counts.favorites} favorite${counts.favorites === 1 ? '' : 's'} / ${
+                counts.savedVideos
+              } saved video${counts.savedVideos === 1 ? '' : 's'}${
+                counts.savedVideos ? ` · ${formatBytes(counts.savedVideoBytes)}` : ''
+              }`
             : 'Anime openings and endings from your library'
         }
         actions={
@@ -209,6 +217,16 @@ export default function ThemeSongsPage(): JSX.Element {
         >
           Favorite anime
         </button>
+        <button
+          className={`btn py-1.5 ${
+            savedVideos ? 'bg-accent text-white' : 'bg-base-700 text-gray-300 hover:bg-base-600'
+          }`}
+          onClick={() => setSavedVideos((v) => !v)}
+          aria-pressed={savedVideos}
+          title="Songs with a downloaded video only"
+        >
+          <VideoIcon /> Saved videos
+        </button>
         <div className="ml-auto flex items-center gap-2 text-sm">
           <span className="text-gray-500">Sort</span>
           <select
@@ -259,6 +277,9 @@ export default function ThemeSongsPage(): JSX.Element {
           {songType && <ActiveChip label={songType} onClear={() => setSongType(null)} />}
           {favSongs && <ActiveChip label="Favorite songs" onClear={() => setFavSongs(false)} />}
           {favAnime && <ActiveChip label="Favorite anime" onClear={() => setFavAnime(false)} />}
+          {savedVideos && (
+            <ActiveChip label="Saved videos" onClear={() => setSavedVideos(false)} />
+          )}
           {filters.tagIds.map((id) => (
             <ActiveChip
               key={`tag-${id}`}
@@ -308,6 +329,7 @@ export default function ThemeSongsPage(): JSX.Element {
               setFavAnime(false)
               setFavSongs(false)
               setSongType(null)
+              setSavedVideos(false)
             }}
           >
             Clear all
@@ -457,12 +479,15 @@ function SongRow({
         </p>
       </div>
       <button
-        className="btn-ghost shrink-0 px-2 py-1 text-xs"
+        className={`btn-ghost shrink-0 px-2 py-1 text-xs ${song.videoSaved ? 'text-accent' : ''}`}
         onClick={onVideo}
-        title="Watch the video"
-        aria-label={`Watch the video of ${song.title ?? 'theme song'}`}
+        title={song.videoSaved ? 'Watch the saved video' : 'Watch the video'}
+        aria-label={`Watch the ${song.videoSaved ? 'saved ' : ''}video of ${
+          song.title ?? 'theme song'
+        }`}
       >
         <VideoIcon />
+        {song.videoSaved && <span className="ml-1">Saved</span>}
       </button>
       <FavoriteButton
         active={favorite}

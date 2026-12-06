@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import PageStatus from '../components/PageStatus'
 import ParentBackLink from '../components/ParentBackLink'
@@ -7,9 +7,12 @@ import FavoriteButton from '../components/FavoriteButton'
 import AddToListMenu from '../components/AddToListMenu'
 import Tabs, { TabPanel } from '../components/Tabs'
 import FootballExternalLinks from '../components/football/FootballExternalLinks'
+import FootballWatchBar from '../components/football/FootballWatchBar'
+import FootballTableBeforePanel from '../components/football/FootballTableBeforePanel'
 import { api } from '../lib/api'
 import { qk } from '../lib/queryKeys'
 import { usePersistedState } from '../lib/navState'
+import { useTabLeaveGuard } from '../lib/browserTabs'
 import { formatFootballScore } from '@shared/football'
 import { footballEraName, footballTeamColors } from '@shared/footballIdentity'
 import { footballPitchLayout } from '@shared/footballInsights'
@@ -35,7 +38,7 @@ function minute(event: FootballMatchEvent): string {
 function scorers(events: FootballMatchEvent[], teamId: number): string {
   return events
     .filter((event) => event.type === 'goal' && event.teamId === teamId)
-    .map((event) => `${event.person?.name ?? 'Unknown'} ${minute(event)}${event.ownGoal ? ' (og)' : event.penalty ? ' (pen)' : ''}`)
+    .map((event) => `${event.person?.name ?? event.personName ?? 'Unknown'} ${minute(event)}${event.ownGoal ? ' (og)' : event.penalty ? ' (pen)' : ''}`)
     .join(' / ')
 }
 
@@ -51,13 +54,23 @@ function PersonLink({ person, fallback }: { person: FootballMatchEvent['person']
     : <span className="text-ink-muted">{fallback}</span>
 }
 
+/** Why a timeline is empty: a verified goalless game, or no source with scorers for this match. */
+function noEventsText(match: FootballMatchDetail): string {
+  // A finished 0-0 has no scorers whatever the sources hold.
+  const goalless = match.status === 'finished' && match.homeScore === 0 && match.awayScore === 0 &&
+    !match.homeExtraTime && !match.awayExtraTime
+  if (goalless) return 'Goalless. No goals to show.'
+  if (match.eventCoverage === 'not_supplied') return 'No installed source has scorers for this match yet. Run the Scorers, cards and substitutions step on the Football setup page; the free sources start in the 1990s.'
+  return 'Scorer data is incomplete for this match.'
+}
+
 // Memoized with Pitch and SquadList: typing a journal note must not rebuild the match detail.
 const Timeline = memo(function Timeline({ match }: { match: FootballMatchDetail }) {
   const ordered = [...match.events]
     .filter((event) => event.type !== 'shootout')
     .sort((a, b) => (a.minute ?? 0) - (b.minute ?? 0) || (a.extraMinute ?? 0) - (b.extraMinute ?? 0) || a.sortOrder - b.sortOrder)
   const shootout = match.events.filter((event) => event.type === 'shootout').sort((a, b) => a.sortOrder - b.sortOrder)
-  if (!ordered.length) return <p className="text-sm text-ink-muted">Scorer data not supplied.</p>
+  if (!ordered.length && !shootout.length) return <p className="text-sm text-ink-muted">{noEventsText(match)}</p>
   let home = 0
   let away = 0
   const halftimeAfter = ordered.filter((event) => (event.minute ?? 0) <= 45).length
@@ -66,8 +79,9 @@ const Timeline = memo(function Timeline({ match }: { match: FootballMatchDetail 
   )
   return (
     <div className="relative">
-      <div className="absolute inset-y-0 left-1/2 w-px bg-line-strong" aria-hidden="true" />
-      <ol className="relative space-y-3">
+      {!ordered.length && <p className="text-sm text-ink-muted">{noEventsText(match)}</p>}
+      {ordered.length > 0 && <div className="absolute inset-y-0 left-1/2 w-px bg-line-strong" aria-hidden="true" />}
+      {ordered.length > 0 && <ol className="relative space-y-3">
         {marker('KO')}
         {ordered.map((event, index) => {
           const isHome = event.teamId === match.home.id
@@ -82,7 +96,7 @@ const Timeline = memo(function Timeline({ match }: { match: FootballMatchDetail 
           if (goal) {
             content = (
               <span>
-                <PersonLink person={person} fallback="Scorer not identified" />
+                <PersonLink person={person} fallback={event.personName ?? 'Scorer not identified'} />
                 <span className="block text-xs text-ink-muted">
                   {score}{event.ownGoal ? ' / own goal' : event.penalty ? ' / penalty' : ''}
                   {event.relatedPerson && <> / assist <Link to={`/football/person/${event.relatedPerson.id}`} className="hover:text-signal-link">{event.relatedPerson.name}</Link></>}
@@ -93,18 +107,18 @@ const Timeline = memo(function Timeline({ match }: { match: FootballMatchDetail 
             content = (
               <span className={`flex items-center gap-2 text-sm ${isHome ? 'flex-row-reverse' : ''}`}>
                 <span className={`inline-block h-4 w-3 rounded-[2px] ${CARD_CLASSES[event.detail ?? ''] ?? CARD_CLASSES['Yellow card']}`} aria-label={event.detail ?? 'Card'} />
-                <PersonLink person={person} fallback="Unknown player" />
+                <PersonLink person={person} fallback={event.personName ?? 'Unknown player'} />
               </span>
             )
           } else if (event.type === 'substitution') {
             content = (
               <span className="text-sm">
-                <span className="text-signal-affirmative">On </span><PersonLink person={event.relatedPerson} fallback="Unknown player" />
-                <span className="block text-xs text-ink-muted">Off {person?.name ?? 'unknown'}{event.detail ? ` / ${event.detail.toLowerCase()}` : ''}</span>
+                <span className="text-signal-affirmative">On </span><PersonLink person={event.relatedPerson} fallback={event.relatedPersonName ?? 'Unknown player'} />
+                <span className="block text-xs text-ink-muted">Off {person?.name ?? event.personName ?? 'unknown'}{event.detail ? ` / ${event.detail.toLowerCase()}` : ''}</span>
               </span>
             )
           } else {
-            content = <span className="text-sm text-ink-secondary">{event.detail ?? event.type} <PersonLink person={person} fallback="" /></span>
+            content = <span className="text-sm text-ink-secondary">{event.detail ?? event.type} <PersonLink person={person} fallback={event.personName ?? ''} /></span>
           }
           const body = (
             <span className={`flex items-center gap-3 ${isHome ? 'justify-end text-right' : ''}`}>
@@ -125,19 +139,19 @@ const Timeline = memo(function Timeline({ match }: { match: FootballMatchDetail 
           )
         })}
         {marker(`FT ${formatFootballScore(match)}`)}
-      </ol>
+      </ol>}
       {shootout.length > 0 && (
         <div className="relative mt-6 border-t border-line-subtle pt-4">
-          <p className="mb-3 text-center text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted">Penalty shoot-out</p>
+          <p className="mb-3 text-center text-xs font-semibold uppercase tracking-[0.2em] text-ink-muted">Penalty shoot-out</p>
           <ol className="grid gap-1.5">
             {shootout.map((event) => {
               const isHome = event.teamId === match.home.id
               const mark = <span className={`inline-block h-2.5 w-2.5 rounded-full ${event.detail === 'Scored' ? 'bg-signal-affirmative' : 'bg-signal-anomaly'}`} aria-label={event.detail ?? ''} />
               return (
                 <li key={event.id} className="grid grid-cols-[1fr_64px_1fr] items-center text-sm">
-                  {isHome ? <span className="flex items-center justify-end gap-2"><PersonLink person={event.person} fallback="Unknown" />{mark}</span> : <span />}
+                  {isHome ? <span className="flex items-center justify-end gap-2"><PersonLink person={event.person} fallback={event.personName ?? 'Unknown'} />{mark}</span> : <span />}
                   <span className="text-center text-xs text-ink-muted">{event.detail}</span>
-                  {isHome ? <span /> : <span className="flex items-center gap-2">{mark}<PersonLink person={event.person} fallback="Unknown" /></span>}
+                  {isHome ? <span /> : <span className="flex items-center gap-2">{mark}<PersonLink person={event.person} fallback={event.personName ?? 'Unknown'} /></span>}
                 </li>
               )
             })}
@@ -200,6 +214,7 @@ const SquadList = memo(function SquadList({ match, team, formation, manager }: {
 
 export default function FootballMatchPage() {
   const id = Number(useParams().id)
+  const [searchParams] = useSearchParams()
   const qc = useQueryClient()
   const [tab, setTab] = usePersistedState<MatchTab>('footballMatchTab', 'timeline')
   const { data, isLoading, isError } = useQuery({
@@ -207,17 +222,28 @@ export default function FootballMatchPage() {
     queryFn: () => api.football.match(id),
     enabled: Number.isInteger(id) && id > 0
   })
-  const [watchedAt, setWatchedAt] = useState<string | null>(null)
-  const [rating, setRating] = useState<number | null>(null)
+  // Watched and rating save the moment they change; only the note is a draft. The
+  // note re-seeds only when the match or its saved note changes, so a favourite or
+  // watched refetch never wipes what is being typed.
+  const savedNote = data?.note ?? ''
   const [note, setNote] = useState('')
-  const [saving, setSaving] = useState(false)
-
+  const [rating, setRating] = useState<number | null>(null)
+  const [savingNote, setSavingNote] = useState(false)
+  const loadedId = data?.id
+  const savedRating = data?.rating ?? null
+  const savedDate = data?.watchedAt?.slice(0, 10) ?? ''
+  // The watched date is typed segment by segment; it saves on blur, not per keystroke.
+  const [watchedDate, setWatchedDate] = useState('')
   useEffect(() => {
-    if (!data) return
-    setWatchedAt(data.watchedAt)
-    setRating(data.rating)
-    setNote(data.note ?? '')
-  }, [data])
+    setNote(savedNote)
+  }, [loadedId, savedNote])
+  useEffect(() => {
+    setRating(savedRating)
+  }, [loadedId, savedRating])
+  useEffect(() => {
+    setWatchedDate(savedDate)
+  }, [loadedId, savedDate])
+  useTabLeaveGuard(!!data && note.trim() !== savedNote.trim(), 'edit')
 
   if (isLoading) return <PageStatus>Opening match record...</PageStatus>
   if (isError) return <PageStatus>Could not load this match record.</PageStatus>
@@ -230,16 +256,51 @@ export default function FootballMatchPage() {
     await api.football.setFavorite('match', id, !data!.favorite)
     await refresh()
   }
-  async function saveJournal() {
-    setSaving(true)
+  // Each write sends only its own field; main keeps the rest, so quick edits never undo each other.
+  async function setWatched(watchedAt: string | null) {
+    await api.football.updateJournal(id, { watchedAt })
+    await refresh()
+  }
+  async function commitWatchedDate() {
+    if (!watchedDate || watchedDate === savedDate || !/^\d{4}-\d{2}-\d{2}$/.test(watchedDate) || watchedDate < '1900') {
+      setWatchedDate(savedDate)
+      return
+    }
+    await setWatched(`${watchedDate}T12:00:00.000Z`)
+  }
+  async function changeRating(value: number | null) {
+    setRating(value)
+    // Main also marks a rated match watched when it has no watched date yet.
     try {
-      await api.football.saveJournal(id, { watchedAt, rating, note })
+      await api.football.updateJournal(id, { rating: value })
+    } catch (err) {
+      setRating(savedRating)
+      throw err
+    }
+    await refresh()
+  }
+  async function saveNote() {
+    setSavingNote(true)
+    try {
+      await api.football.updateJournal(id, { note })
       await refresh()
     } finally {
-      setSaving(false)
+      setSavingNote(false)
     }
   }
+  /** Before Previous/Next leaves this match, an unsaved note is saved rather than lost. */
+  async function beforeStep() {
+    if (note.trim() === savedNote.trim()) return
+    await api.football.updateJournal(id, { note })
+    // Not awaited: Back to this match must show the saved note, but the step need not wait.
+    void qc.invalidateQueries({ queryKey: qk.football.all })
+  }
   const eraName = footballEraName(data.competitionKey, data.seasonLabel, data.competitionName)
+  // Previous/Next follow the club the match was opened from, else a followed side.
+  const clubParam = Number(searchParams.get('club'))
+  const clubId = [data.home.id, data.away.id].includes(clubParam)
+    ? clubParam
+    : data.home.favorite ? data.home.id : data.away.favorite ? data.away.id : null
   const date = new Date(`${data.matchDate}T12:00:00`)
   const halftime = data.homeHalftime != null && data.awayHalftime != null ? `HT ${data.homeHalftime}-${data.awayHalftime}` : null
   const aggregate = data.aggregateHome != null && data.aggregateAway != null ? `Aggregate ${data.aggregateHome}-${data.aggregateAway}` : null
@@ -268,6 +329,7 @@ export default function FootballMatchPage() {
             <span className="min-w-0"><span className="block text-2xl font-semibold text-ink group-hover:text-signal-link">{data.away.name}</span><span className="mt-1 block text-xs text-ink-muted">{scorers(data.events, data.away.id)}</span></span>
           </Link>
         </div>
+        <FootballWatchBar match={data} clubId={clubId} onChanged={refresh} beforeStep={beforeStep} />
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle px-4 py-2">
           <Tabs
             id="football-match"
@@ -278,11 +340,11 @@ export default function FootballMatchPage() {
               { key: 'timeline', label: 'Timeline' },
               { key: 'lineups', label: 'Lineups', count: data.lineups.length || undefined },
               { key: 'media', label: 'Media', count: data.media.length || undefined },
-              { key: 'sources', label: 'Sources' }
+              { key: 'sources', label: 'References' }
             ]}
           />
           <span className="flex items-center gap-2">
-            <FavoriteButton active={data.favorite} onClick={favorite} variant="pill" activeText="Saved" inactiveText="Save" />
+            <FavoriteButton active={data.favorite} onClick={favorite} variant="pill" activeText="Favorited" inactiveText="Favorite" />
             <AddToListMenu kind="footballMatch" entityId={id} />
           </span>
         </div>
@@ -296,15 +358,16 @@ export default function FootballMatchPage() {
               <Pitch match={data} />
               <div className="grid gap-8 md:grid-cols-2"><SquadList match={data} team={data.home} formation={data.homeFormation} manager={data.homeManager} /><SquadList match={data} team={data.away} formation={data.awayFormation} manager={data.awayManager} /></div>
             </div>
-          ) : <p className="text-sm text-ink-muted">Lineup data not supplied.</p>)}
+          ) : <p className="text-sm text-ink-muted">{data.lineupCoverage === 'not_supplied' ? 'No installed source has lineups for this match. Free lineup data starts in 2012/13.' : 'Lineup data is incomplete for this match.'}</p>)}
           {tab === 'media' && (
             <section>
               <FootballMediaShelf media={data.media} />
-              <Link to={`/football/media?match=${id}`} className="mt-3 inline-block text-sm text-signal-link hover:underline">Attach media to this match</Link>
+              <p className="mt-3 text-sm text-ink-muted">Add a full match with the button under the score. <Link to={`/football/media?match=${id}`} className="text-signal-link hover:underline">Attach other media</Link> (highlights, interviews, documentaries) in My Archive.</p>
             </section>
           )}
           {tab === 'sources' && (
             <section className="space-y-5">
+              <p className="text-xs text-ink-muted">Reference pages for this match, such as FotMob. Full-match footage goes under the score instead, so it shows as Watch.</p>
               <div className="divide-y divide-line-subtle border-y border-line-subtle">
                 {data.sources.map((source) => (
                   <button key={source.id} className="block w-full py-2 text-left text-xs text-ink-muted hover:text-signal-link disabled:hover:text-ink-muted" disabled={!source.sourceUrl} onClick={() => source.sourceUrl && api.football.openExternalLink('website', source.sourceUrl)}>
@@ -321,16 +384,18 @@ export default function FootballMatchPage() {
           <FootballPanel title="Your log">
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={watchedAt != null} onChange={(event) => setWatchedAt(event.target.checked ? new Date().toISOString() : null)} />Watched</label>
-                {watchedAt != null && (
-                  <input type="date" className="input h-8 w-40 text-xs" aria-label="Watched on" value={watchedAt.slice(0, 10)} onChange={(event) => event.target.value && setWatchedAt(`${event.target.value}T12:00:00.000Z`)} />
+                <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={data.watchedAt != null} onChange={(event) => void setWatched(event.target.checked ? new Date().toISOString() : null)} />Watched</label>
+                {data.watchedAt != null && (
+                  <input type="date" className="input h-8 w-40 text-xs" aria-label="Watched on" value={watchedDate} onChange={(event) => setWatchedDate(event.target.value)} onBlur={() => void commitWatchedDate()} onKeyDown={(event) => event.key === 'Enter' && void commitWatchedDate()} />
                 )}
               </div>
-              <div><p className="label">Rating</p><FootballRatingInput value={rating} onChange={setRating} /></div>
+              <div><p className="label">Rating</p><FootballRatingInput value={rating} onChange={(value) => void changeRating(value)} /></div>
               <label className="block"><span className="label mb-1 block">Note</span><textarea className="input min-h-28 resize-y" value={note} onChange={(event) => setNote(event.target.value)} /></label>
-              <button className="btn-primary w-full" disabled={saving} onClick={saveJournal}>Save log</button>
+              <button className="btn-primary w-full" disabled={savingNote || note.trim() === savedNote.trim()} onClick={saveNote}>{note.trim() === savedNote.trim() && savedNote ? 'Note saved' : 'Save note'}</button>
+              <p className="text-xs text-ink-muted">Watched and rating save as you change them.</p>
             </div>
           </FootballPanel>
+          {data.tableBefore && <FootballTableBeforePanel match={data} table={data.tableBefore} />}
           <FootballPanel title="Match facts">
             <dl className="divide-y divide-line-subtle text-sm">
               {([

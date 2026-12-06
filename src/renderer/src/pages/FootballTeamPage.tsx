@@ -22,7 +22,8 @@ import {
   FootballPanel,
   FootballPortrait,
   FootballTeamMark,
-  FootballZoneBadge
+  FootballZoneBadge,
+  footballClubSeasonPath
 } from '../components/football/FootballCommon'
 
 type TeamTab = 'seasons' | 'matches' | 'squad' | 'honours'
@@ -200,7 +201,7 @@ export default function FootballTeamPage() {
               {tab === 'seasons' && (data.seasonRecords.length ? (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
-                    <thead><tr className="border-b border-line-strong text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted"><th className="py-2">Season</th><th>Competition</th><th className="text-right">Pos</th><th className="text-right">W-D-L</th><th className="text-right">GF-GA</th><th className="text-right">Pts</th></tr></thead>
+                    <thead><tr className="border-b border-line-strong text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted"><th className="py-2">Season</th><th>Competition</th><th className="text-right">Pos</th><th className="text-right">W-D-L</th><th className="text-right">GF-GA</th><th className="text-right">Pts</th><th className="text-right"><span className="sr-only">Matches</span></th></tr></thead>
                     <tbody className="divide-y divide-line-subtle">
                       {data.seasonRecords.map((row, index) => (
                         <tr key={row.seasonId ?? index} className="hover:bg-surface-raised/40">
@@ -210,6 +211,7 @@ export default function FootballTeamPage() {
                           <td className="text-right tabular-nums text-ink-secondary">{row.won}-{row.drawn}-{row.lost}</td>
                           <td className="text-right tabular-nums text-ink-secondary">{row.goalsFor}-{row.goalsAgainst}</td>
                           <td className="text-right font-semibold tabular-nums text-ink">{row.points}</td>
+                          <td className="pl-4 text-right">{row.seasonKey && <Link to={footballClubSeasonPath(data.id, row.seasonKey)} className="whitespace-nowrap text-xs text-signal-link hover:underline">Watch this season</Link>}</td>
                         </tr>
                       ))}
                     </tbody>

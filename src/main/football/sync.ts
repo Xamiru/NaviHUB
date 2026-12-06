@@ -37,6 +37,9 @@ import {
   parseApiFootballEvents,
   parseApiFootballLineups,
   parseEngsoccerCsv,
+  parseOpenFootballEnglandCup,
+  engsoccerTeamIds,
+  keepTopFlightTies,
   parseInternationalResultsCsv,
   parseInternationalScorersCsv,
   parseOpenFootballLeagueJson,
@@ -53,6 +56,8 @@ import {
 } from './sources'
 import { fetchWikimediaSnapshot, saveWikimediaSnapshot } from './wikimedia'
 import { installTransfermarkt } from './transfermarkt'
+import { GOAL_FILES, MATCH_DETAIL_BASE, incidentFiles, parseGoalsTime2Json, parseGoalsTimeCsv, type GoalGame, type IncidentGame } from './matchDetail'
+import { applyMatchDetail } from './matchDetailWrite'
 import {
   fetchCompetitionLogo,
   fetchEnrichmentBatch,
@@ -79,7 +84,8 @@ const WYSCOUT_PACKS: Partial<Record<FootballCompetitionKey, { entry: string; sea
   euros: { entry: 'European_Championship', seasonKey: '2016' }
 }
 
-const API_LEAGUES: Record<FootballCompetitionKey, number> = {
+// The domestic cups have no entry: the paid current-season refresh never spends quota on them.
+const API_LEAGUES: Partial<Record<FootballCompetitionKey, number>> = {
   'premier-league': 39,
   'la-liga': 140,
   'serie-a': 135,
@@ -95,12 +101,16 @@ const ENGSOCER_FILES: Array<{
   file: string
   competitionKey: FootballCompetitionKey
   tierOneOnly?: boolean
+  topFlightTiesOnly?: boolean
 }> = [
   { file: 'england.csv', competitionKey: 'premier-league', tierOneOnly: true },
   { file: 'spain.csv', competitionKey: 'la-liga' },
   { file: 'italy.csv', competitionKey: 'serie-a' },
   { file: 'germany.csv', competitionKey: 'bundesliga', tierOneOnly: true },
-  { file: 'champs.csv', competitionKey: 'champions-league' }
+  { file: 'champs.csv', competitionKey: 'champions-league' },
+  // The cups come after england.csv: their ties are kept only when a side has a top-flight season.
+  { file: 'facup.csv', competitionKey: 'fa-cup', topFlightTiesOnly: true },
+  { file: 'leaguecup.csv', competitionKey: 'league-cup', topFlightTiesOnly: true }
 ]
 
 let status: FootballSyncStatus = idleStatus(0)
@@ -828,18 +838,28 @@ export function writeSlice(slice: SourceSlice, kind: 'history' | 'current' = 'hi
 }
 
 async function installEngsoccer(runGate: PauseGate): Promise<void> {
+  // Clubs with an English top-flight season, from england.csv earlier in this run.
+  let topFlight: Set<string> | null = null
   for (const spec of ENGSOCER_FILES) {
     await checkpoint(runGate)
+    if (spec.topFlightTiesOnly && !topFlight?.size) {
+      logWarn('football', `Skipped ${spec.file}: the English top flight did not load in this run`)
+      continue
+    }
     const url = `https://raw.githubusercontent.com/jalapic/engsoccerdata/master/data-raw/${spec.file}`
     const data = await downloadText(url, 'engsoccerdata', runGate.signal)
     status = { ...status, phase: 'validating', competitionKey: spec.competitionKey }
-    const matches = parseEngsoccerCsv({
+    const parsed = parseEngsoccerCsv({
       text: data.text,
       competitionKey: spec.competitionKey,
       sourceUrl: url,
       fingerprint: data.checksum,
       tierOneOnly: spec.tierOneOnly
     })
+    if (spec.competitionKey === 'premier-league') topFlight = engsoccerTeamIds(parsed)
+    const matches = spec.topFlightTiesOnly && topFlight
+      ? keepTopFlightTies(parsed, topFlight)
+      : parsed
     const slices = groupSlices(matches)
     for (const slice of slices) {
       slice.etag = data.etag
@@ -1294,8 +1314,12 @@ function saveEntitlement(entitlement: FootballEntitlement): void {
 
 async function refreshCurrent(runGate: PauseGate, requested?: FootballCompetitionKey[]): Promise<void> {
   const key = apiKey()
-  const keys = requested?.length ? requested : FOOTBALL_COMPETITIONS.map((item) => item.key)
-  status = { ...status, total: keys.length }
+  const wanted = requested?.length ? requested : FOOTBALL_COMPETITIONS.map((item) => item.key)
+  const keys = wanted.filter((competitionKey) => API_LEAGUES[competitionKey] != null)
+  if (requested?.length && keys.length < requested.length) {
+    logInfo('football', `No current-season source for ${requested.filter((key) => !keys.includes(key)).join(', ')}`)
+  }
+  status = { ...status, total: keys.length, ...(keys.length ? {} : { message: 'The FA Cup and League Cup have no API-Football source; Match history updates them from openfootball' }) }
   let pendingDetails = 0
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
     const competitionKey = keys[keyIndex]
@@ -2116,7 +2140,9 @@ export function saveApiTopScorers(
   return true
 }
 
-export const FOOTBALL_SETUP_STEPS: readonly FootballSetupStep[] = ['history', 'detail', 'pictures']
+// Order matters: scorers, cards and substitutions (`events`) run after Transfermarkt (`detail`),
+// so 2012+ matches already hold its richer detail and the overlay skips them.
+export const FOOTBALL_SETUP_STEPS: readonly FootballSetupStep[] = ['history', 'detail', 'events', 'pictures']
 
 function markSetup(step: FootballSetupStep): void {
   setSetting(`football.setup.${step}`, new Date().toISOString())
@@ -2136,19 +2162,24 @@ export function currentClubSeasonStart(now = new Date()): number {
 }
 
 /**
- * Points a league file's club names ("Arsenal FC") at the archive's clubs before writing,
- * preferring clubs from the league's recent seasons, so the current season joins the
- * existing club pages instead of creating look-alikes.
+ * Points an openfootball file's club names ("Arsenal FC") at the archive's clubs before
+ * writing, preferring clubs from the given competitions' recent seasons, so the file joins
+ * the existing club pages instead of creating look-alikes.
  */
-function mapLeagueClubs(competitionKey: FootballCompetitionKey, matches: SourceMatch[], seasonStart: number): void {
+function mapOpenFootballClubs(
+  competitionKeys: FootballCompetitionKey[],
+  matches: SourceMatch[],
+  seasonStart: number,
+  lookbackSeasons = 5
+): void {
   const db = getSqlite()
   const recent = db.prepare(`
     SELECT DISTINCT t.id, t.name FROM football_match m
     JOIN football_season s ON s.id=m.season_id
     JOIN football_competition c ON c.id=s.competition_id
     JOIN football_team t ON t.id IN (m.home_team_id, m.away_team_id)
-    WHERE c.key=? AND s.key>=? AND t.is_national=0
-  `).all(competitionKey, String(seasonStart - 5)) as Array<{ id: number; name: string }>
+    WHERE c.key IN (${competitionKeys.map(() => '?').join(',')}) AND s.key>=? AND t.is_national=0
+  `).all(...competitionKeys, String(seasonStart - lookbackSeasons)) as Array<{ id: number; name: string }>
   let everyone: Array<{ id: number; name: string }> | null = null
   const teams = new Map(matches.flatMap((match) => [match.home, match.away]).map((team) => [team.sourceId, team]))
   for (const team of teams.values()) {
@@ -2175,7 +2206,7 @@ export function writeLeagueFixtures(
   current: boolean,
   revision: string
 ): number {
-  mapLeagueClubs(competitionKey, matches, Number(seasonKey.slice(0, 4)))
+  mapOpenFootballClubs([competitionKey], matches, Number(seasonKey.slice(0, 4)))
   return writeSlice({
     source: 'openfootball',
     competitionKey,
@@ -2222,9 +2253,75 @@ async function installCurrentFixtures(runGate: PauseGate): Promise<void> {
   if (latest) setSetting('football.fixtures.latestResult', latest)
 }
 
+const OPENFOOTBALL_ENGLAND = 'https://raw.githubusercontent.com/openfootball/england/master'
+// engsoccerdata's cup files end with 2018/19; openfootball/england carries the cups after it.
+const ENGLAND_CUPS_FIRST_SEASON = 2019
+const ENGLAND_CUP_FILES: ReadonlyArray<{ file: string; competitionKey: FootballCompetitionKey }> = [
+  { file: 'facup.txt', competitionKey: 'fa-cup' },
+  { file: 'eflcup.txt', competitionKey: 'league-cup' }
+]
+
+/**
+ * FA Cup and League Cup results from 2019/20 to the current season (openfootball/england,
+ * CC0). Clubs map onto the archive's English clubs first; as with the engsoccerdata cups,
+ * a tie is kept when a side has played in the top flight, and every final is kept. A
+ * season file that is missing (not published yet) or unreachable is skipped.
+ */
+async function installOpenFootballEnglandCups(runGate: PauseGate): Promise<void> {
+  const topFlight = new Set((getSqlite().prepare(`
+    SELECT home_team_id AS id FROM football_match WHERE season_id IN (
+      SELECT s.id FROM football_season s JOIN football_competition c ON c.id=s.competition_id WHERE c.key='premier-league')
+    UNION SELECT away_team_id FROM football_match WHERE season_id IN (
+      SELECT s.id FROM football_season s JOIN football_competition c ON c.id=s.competition_id WHERE c.key='premier-league')
+  `).all() as Array<{ id: number }>).map((row) => row.id))
+  if (!topFlight.size) {
+    logWarn('football', 'Skipped the England cups after 2018/19: the English top flight is not installed')
+    return
+  }
+  for (let start = ENGLAND_CUPS_FIRST_SEASON; start <= currentClubSeasonStart(); start++) {
+    const folder = `${start}-${String(start + 1).slice(-2)}`
+    const seasonKey = `${start}/${String(start + 1).slice(-2)}`
+    for (const spec of ENGLAND_CUP_FILES) {
+      await checkpoint(runGate)
+      const url = `${OPENFOOTBALL_ENGLAND}/${folder}/${spec.file}`
+      let data: { text: string; etag: string | null; checksum: string }
+      try {
+        data = await downloadText(url, 'openfootball', runGate.signal)
+      } catch (error) {
+        if (runGate.signal.aborted || runGate.cancelled) throw error
+        logWarn('football', `England cup file skipped ${folder}/${spec.file}: ${error instanceof Error ? error.message : String(error)}`)
+        continue
+      }
+      status = { ...status, phase: 'validating', competitionKey: spec.competitionKey }
+      const parsed = parseOpenFootballEnglandCup({
+        text: data.text,
+        competitionKey: spec.competitionKey,
+        seasonKey,
+        sourceUrl: url,
+        fingerprint: data.checksum
+      })
+      mapOpenFootballClubs(['premier-league', 'fa-cup', 'league-cup'], parsed, start, 10)
+      const mapped = (sourceId: string): number | null => sourceRefId('team', 'openfootball', sourceId)
+      const kept = parsed.filter((match) => match.stage === 'Final' ||
+        topFlight.has(mapped(match.home.sourceId) ?? -1) || topFlight.has(mapped(match.away.sourceId) ?? -1))
+      for (const slice of groupSlices(kept)) {
+        slice.etag = data.etag
+        slice.checksum = data.checksum
+        await checkpoint(runGate)
+        status = { ...status, phase: 'writing', message: `${slice.competitionKey} ${slice.seasonKey}`, total: status.total + 1 }
+        const imported = writeSlice(slice)
+        status = { ...status, done: status.done + 1, imported: status.imported + imported }
+      }
+    }
+  }
+}
+
 async function runHistory(runGate: PauseGate): Promise<void> {
   await installEngsoccer(runGate)
+  // The league seasons first: the cups keep ties of top-flight clubs, and a club
+  // promoted for the first time is known only from the current league file.
   await installOpenFootball(runGate)
+  await installOpenFootballEnglandCups(runGate)
   await installInternational(runGate)
   await installWikimedia(runGate)
   await installCurrentFixtures(runGate)
@@ -2232,6 +2329,68 @@ async function runHistory(runGate: PauseGate): Promise<void> {
   repo.removeOrphanTeams()
   repo.repairPersonIdentities()
   markSetup('history')
+}
+
+/**
+ * Scorers (eight competitions), cards and substitutions (four leagues, 2000/01-2011/12)
+ * from schochastics/football-data onto archive matches. A file that cannot be fetched or
+ * read is skipped and named in the run message; the step still completes, and pressing it
+ * again retries.
+ */
+async function runEvents(runGate: PauseGate): Promise<void> {
+  const goalGames: GoalGame[] = []
+  const incidentGames: IncidentGame[] = []
+  const failed: string[] = []
+  const incidents = incidentFiles()
+  status = { ...status, source: 'schochastics', done: 0, total: GOAL_FILES.length + incidents.length }
+  const fetchFile = async (path: string): Promise<string | null> => {
+    await checkpoint(runGate)
+    try {
+      return (await downloadText(`${MATCH_DETAIL_BASE}/${path}`, 'schochastics', runGate.signal)).text
+    } catch (error) {
+      if (runGate.signal.aborted || runGate.cancelled) throw error
+      failed.push(path)
+      logWarn('football', `match detail skipped ${path}: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    } finally {
+      status = { ...status, done: status.done + 1 }
+    }
+  }
+  const read = (path: string, parse: () => void): void => {
+    try {
+      parse()
+    } catch (error) {
+      failed.push(path)
+      logWarn('football', `match detail could not read ${path}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  for (const spec of GOAL_FILES) {
+    const path = `goals_time/${spec.file}`
+    const text = await fetchFile(path)
+    if (text) read(path, () => goalGames.push(...parseGoalsTimeCsv(text, spec.competitionKey)))
+  }
+  for (const spec of incidents) {
+    const path = `goals_time2/${spec.file}`
+    const year = Number(spec.file.match(/-(\d{4})-\d{4}\.json$/)?.[1])
+    const text = await fetchFile(path)
+    if (text) read(path, () => incidentGames.push(...parseGoalsTime2Json(text, spec.competitionKey, footballSeasonKey(String(year), spec.competitionKey))))
+  }
+  if (!goalGames.length && !incidentGames.length) {
+    // Nothing reachable (a filtered host, an outage): leave the step pending, not done.
+    throw new Error(`Could not fetch any scorer or incident file (${failed.length} tried). Check the connection and press the step again.`)
+  }
+  const result = await applyMatchDetail(goalGames, incidentGames, async (message, done, total) => {
+    await checkpoint(runGate)
+    status = { ...status, phase: 'writing', message, done, total }
+  })
+  const skipped = failed.length ? `; ${failed.length} file${failed.length === 1 ? '' : 's'} could not be fetched (press the step again to retry)` : ''
+  status = {
+    ...status,
+    imported: result.matchesWithGoals,
+    message: `Scorers on ${result.matchesWithGoals} matches, cards and substitutions on ${result.matchesWithIncidents}${skipped}`
+  }
+  logInfo('football', `match detail: ${result.goalGamesLinked}/${result.goalGames} goal games linked, ${result.matchesWithGoals} matches with scorers (${result.goalsRemoved} outdated removed), ${result.people} new people, ${result.incidentGamesLinked}/${result.incidentGames} incident games linked, ${result.matchesWithIncidents} with cards and substitutions, ${result.namesUnresolved} names left as text, ${failed.length} files skipped`)
+  markSetup('events')
 }
 
 async function runDetail(runGate: PauseGate, competitionKeys?: FootballCompetitionKey[]): Promise<void> {
@@ -2267,6 +2426,7 @@ async function runSetup(runGate: PauseGate, requested?: FootballSetupStep[]): Pr
     status = { ...status, done: 0, total: 0, setupStep: { step, index: index + 1, count: steps.length || FOOTBALL_SETUP_STEPS.length } }
     if (step === 'history') await runHistory(runGate)
     else if (step === 'detail') await runDetail(runGate)
+    else if (step === 'events') await runEvents(runGate)
     else await runPictures(runGate)
   }
 }

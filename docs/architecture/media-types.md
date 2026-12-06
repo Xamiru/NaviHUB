@@ -223,6 +223,15 @@ The check is read-only and never touches the network, so it runs when the tab op
 
 The tab shows the verdict as a status line under the set's title. The panel opens by itself on `cannot-record` and lists everything checked, with Change linked game, Copy report and Test popup and sound. The menu holds Tracking check, Read save files now, Mark several earned, Change linked game, Fix achievement names (conditional) and Stop tracking. An untracked title gets one setup card that pre-selects RetroAchievements for an emulated title, or Steam with the app id from `steam_appid.txt`. After a session, `useGameSession` runs the check once (after the 20 s grace) and toasts a `cannot-record` verdict once per game and reason (`achievements.nudge.<id>` in localStorage, cleared by a healthy check). Tests: `tests/achievementHealthCore.test.ts` (the P3R timeline as a verdict matrix, the probe on real temp files) and the renderer `Achievements.test.tsx` / `achievementNudge.test.tsx`.
 
+**DLC sections (2026-12-03).** Steam has no achievement-to-DLC field: a DLC's achievements are appended to the base game's list (Persona 3 Reload: 56, the last eight `ACH_PRGS_*` for Episode Aigis; The Witcher 3: 78, with `EP1_*` for Hearts of Stone and `EP2_*` for Blood and Wine after 52 base). The store's `appdetails` gives no achievements for DLC entries, and every community aggregator tried refused an automated fetch. So the grouping is suggested and named by the user:
+- `achievementsCore.suggestDlcGroups` walks back from the end of the provider-ordered list. Each run of at least three api names that share a family (everything before the last `_`) and whose family appears nowhere earlier is a candidate. The walk stops at the first run that fails. The runs together must not outweigh the rest, and once the user has grouped anything nothing is suggested.
+- The tab shows the suggestions in a card for naming. "Not DLC" is remembered per title in localStorage (`achievements.dlcDismissed.<id>`, by the suggestion's signature).
+- The menu's "Group as DLC…" picks any achievements, earned ones included, into a named section.
+
+Storage is `achievement_group` (media_id, name, sort_order) plus `achievement_group_member` (achievement_id PK, cascading). Both are canonical labels on public data, so they survive an export (`CANONICAL_SURVIVORS`). A member cascades with its achievement, and `pruneEmptyGroups` runs after every set replace (a re-fetch prune, an identity change) and after a regroup. `disable` deletes the title's groups.
+
+Headline counts (header, card chips, Home, the Achievements page) stay at the full set, by the user's choice. The tab shows the base game and each section with its own progress, and Rename and Ungroup, where Ungroup returns the members to the base game. Tests: `tests/achievementGroups.test.ts` (the suggestion on the real Steam id lists; repo create/move/prune/disable) and the renderer `Achievements.test.tsx` "DLC sections".
+
 Achievements deliberately stay on their own tab rather than gaining a second rail on Playtime — a duplicate of a full grid is chrome, not information.
 
 ## Volume thumbnails

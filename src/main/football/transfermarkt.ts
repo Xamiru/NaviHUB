@@ -8,7 +8,8 @@ import { getSqlite } from '../db/connection'
 import { fetchWithRetry } from '../http'
 import { streamResponseToFile } from '../streamDownload'
 import * as repo from '../repos/footballRepo'
-import { footballCoreName, normalizeFootballName } from '@shared/football'
+import { linkNamedGames, type ArchiveMatch } from './linkGames'
+import { normalizeFootballName } from '@shared/football'
 import type { FootballCompetitionKey } from '@shared/types'
 
 // Transfermarkt detail from dcaribou/transfermarkt-datasets (CC0, 2012 onward): lineups,
@@ -214,20 +215,7 @@ export function tmLineupFromRow(row: Record<string, string>): TmLineup | null {
   }
 }
 
-export interface ArchiveMatch {
-  id: number
-  date: string
-  homeTeamId: number
-  awayTeamId: number
-  homeName: string
-  awayName: string
-  homeScore: number | null
-  awayScore: number | null
-}
-
-function dayGap(a: string, b: string): number {
-  return Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000
-}
+export type { ArchiveMatch } from './linkGames'
 
 /**
  * Learns which archive team each Transfermarkt club is from games that line up on
@@ -238,55 +226,8 @@ export function linkTmGames(
   games: TmGame[],
   archive: (competitionKey: FootballCompetitionKey, seasonKey: string) => ArchiveMatch[]
 ): { matchByGame: Map<string, number>; teamByClub: Map<string, number> } {
-  const votes = new Map<string, Map<number, number>>()
-  const vote = (clubId: string, teamId: number, weight: number) => {
-    const byTeam = votes.get(clubId) ?? new Map<number, number>()
-    byTeam.set(teamId, (byTeam.get(teamId) ?? 0) + weight)
-    votes.set(clubId, byTeam)
-  }
-  const pools = new Map<string, ArchiveMatch[]>()
-  const pool = (game: TmGame): ArchiveMatch[] => {
-    const key = `${game.competitionKey}|${game.seasonKey}`
-    if (!pools.has(key)) pools.set(key, archive(game.competitionKey, game.seasonKey))
-    return pools.get(key)!
-  }
-  for (const game of games) {
-    const candidates = pool(game).filter((match) =>
-      dayGap(match.date, game.date) <= 1 && match.homeScore === game.homeGoals && match.awayScore === game.awayGoals
-    )
-    for (const match of candidates) {
-      const homeName = footballCoreName(game.homeName, 'team') === footballCoreName(match.homeName, 'team') ? 4 : 0
-      const awayName = footballCoreName(game.awayName, 'team') === footballCoreName(match.awayName, 'team') ? 4 : 0
-      const weight = 1 / candidates.length
-      vote(game.homeClubId, match.homeTeamId, weight + homeName)
-      vote(game.awayClubId, match.awayTeamId, weight + awayName)
-    }
-  }
-  const teamByClub = new Map<string, number>()
-  const claimed = new Map<number, { clubId: string; score: number }>()
-  for (const [clubId, byTeam] of votes) {
-    const total = [...byTeam.values()].reduce((sum, value) => sum + value, 0)
-    const [teamId, score] = [...byTeam].sort((a, b) => b[1] - a[1])[0]
-    if (score < 2 || score / total < 0.6) continue
-    const holder = claimed.get(teamId)
-    if (holder && holder.score >= score) continue
-    if (holder) teamByClub.delete(holder.clubId)
-    claimed.set(teamId, { clubId, score })
-    teamByClub.set(clubId, teamId)
-  }
-  const matchByGame = new Map<string, number>()
-  const used = new Set<number>()
-  for (const game of games) {
-    const home = teamByClub.get(game.homeClubId)
-    const away = teamByClub.get(game.awayClubId)
-    if (home == null || away == null) continue
-    const found = pool(game).filter((match) =>
-      match.homeTeamId === home && match.awayTeamId === away && dayGap(match.date, game.date) <= 2 && !used.has(match.id)
-    )
-    if (found.length !== 1) continue
-    matchByGame.set(game.gameId, found[0].id)
-    used.add(found[0].id)
-  }
+  // Same orientation only: the writer puts home formations and managers on the home side.
+  const { matchByGame, teamByClub } = linkNamedGames(games, archive)
   return { matchByGame, teamByClub }
 }
 
@@ -325,7 +266,7 @@ export interface TransfermarktProgress {
   (message: string, done?: number, total?: number): Promise<void>
 }
 
-function archiveMatches(competitionKey: FootballCompetitionKey, seasonKey: string): ArchiveMatch[] {
+export function archiveMatches(competitionKey: FootballCompetitionKey, seasonKey: string): ArchiveMatch[] {
   return getSqlite().prepare(`
     SELECT m.id, m.match_date AS date, m.home_team_id AS homeTeamId, m.away_team_id AS awayTeamId,
       ht.name AS homeName, at.name AS awayName, m.home_score AS homeScore, m.away_score AS awayScore

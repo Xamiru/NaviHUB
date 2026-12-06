@@ -8,7 +8,7 @@ import type { FootballCompetition } from '@shared/types'
 import { FootballCompetitionMark, FootballTeamMark, footballCompetitionStyle } from '../components/football/FootballCommon'
 
 const GROUPS: Array<{ scope: FootballCompetition['scope']; title: string; description: string }> = [
-  { scope: 'domestic', title: 'Domestic leagues', description: 'Four continuous top-flight histories' },
+  { scope: 'domestic', title: 'Domestic competitions', description: 'Four top-flight histories, the FA Cup and the League Cup' },
   { scope: 'continental', title: 'European competitions', description: 'European Cup, UEFA Cup and Conference League lineages' },
   { scope: 'international', title: 'International finals', description: 'World Cup and European Championship finals tournaments' }
 ]
